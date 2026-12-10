@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.foundry/
+test_*.py

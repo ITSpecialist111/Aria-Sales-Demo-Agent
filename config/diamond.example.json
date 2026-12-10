@@ -1,0 +1,19 @@
+{
+  "tenantId": "00000000-0000-4000-8000-000000000001",
+  "tenantDomain": "contoso.onmicrosoft.com",
+  "resourceGroup": "rg-aria-media",
+  "vmName": "vm-aria-media",
+  "botAppId": "00000000-0000-4000-8000-000000000002",
+  "botUrl": "https://your-approved-aria-host.example",
+  "managedIdentityClientId": "00000000-0000-4000-8000-000000000003",
+  "acsEndpoint": "https://your-acs-resource.unitedstates.communication.azure.com",
+  "acsResourceId": "00000000-0000-4000-8000-000000000004",
+  "salesforceMcpUrl": "https://your-salesforce-mcp.azurecontainerapps.io/mcp",
+  "salesforceMcpResource": "api://00000000-0000-4000-8000-000000000002",
+  "modelEndpoint": "https://your-approved-ai-resource.cognitiveservices.azure.com",
+  "model": "gpt-5.4-mini",
+  "foundryProjectEndpoint": "https://your-foundry-account.services.ai.azure.com/api/projects/your-project",
+  "foundryAgentName": "aria-sales-teammate",
+  "foundryIqEndpoint": "https://your-foundry-iq-search.search.windows.net",
+  "foundryIqKnowledgeBase": "enterprise-kb"
+}

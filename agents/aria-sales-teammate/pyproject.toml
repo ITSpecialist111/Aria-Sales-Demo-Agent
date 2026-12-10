@@ -1,0 +1,19 @@
+[project]
+name = "aria-sales-teammate"
+version = "1.0.0"
+description = "Aria Autonomous Sales & Product Demo Teammate built with Microsoft Agent Framework for Microsoft Foundry."
+requires-python = ">=3.12"
+dependencies = [
+    "agent-framework-foundry==2.0.0",
+    "agent-framework-foundry-hosting==1.0.0b261208",
+    "azure-identity==1.27.1",
+    "httpx==0.29.0",
+    "pydantic==2.14.4",
+    "python-dotenv==1.2.4",
+    "typing-extensions==4.16.0",
+]
+
+[dependency-groups]
+dev = [
+    "debugpy==1.8.22",
+]

@@ -1,0 +1,11 @@
+services:
+  aria-sales-teammate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+    ports:
+      - "8088:8088"
+    env_file:
+      - .env

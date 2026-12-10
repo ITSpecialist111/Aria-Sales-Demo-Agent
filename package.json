@@ -1,0 +1,45 @@
+{
+  "name": "aria-sales-demo-agent",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "start": "node server/index.ts",
+    "build": "tsc -b && vite build",
+    "test": "node --test tests/*.test.ts",
+    "lint": "oxlint",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@d-id/client-sdk": "^3.0.10",
+    "@gsap/react": "^2.1.2",
+    "docx": "^9.16.2",
+    "gsap": "^3.15.1",
+    "lucide-react": "^1.89.0",
+    "pptxgenjs": "^4.0.1",
+    "radix-ui": "^1.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@azure/communication-calling": "^2.0.0",
+    "@azure/communication-common": "^2.5.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.97.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.2"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

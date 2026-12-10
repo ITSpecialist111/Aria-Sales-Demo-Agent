@@ -1,0 +1,16 @@
+name: aria-sales-teammate
+description: Autonomous AI sales and live product demonstration teammate built with Microsoft Agent Framework, driving Teams D-ID avatar, Windows 365 / Edge Computer Use (Surface Laptop configurator & SharePoint showcase), Work IQ enrichment, and Salesforce MCP CRM updates.
+template:
+  kind: hosted
+  protocols:
+    - protocol: responses
+      version: 2.0.0
+  environment_variables:
+    MODEL_PROJECT_ENDPOINT: ${FOUNDRY_PROJECT_ENDPOINT}
+    AZURE_AI_MODEL_DEPLOYMENT_NAME: gpt-5.4
+    SALESFORCE_MCP_URL: ${SALESFORCE_MCP_URL}
+    SALESFORCE_MCP_ENTRA_SCOPE: ${SALESFORCE_MCP_ENTRA_SCOPE}
+    FOUNDRY_IQ_ENDPOINT: ${FOUNDRY_IQ_ENDPOINT}
+    FOUNDRY_IQ_KNOWLEDGE_BASE: ${FOUNDRY_IQ_KNOWLEDGE_BASE}
+    PYTHONNOUSERSITE: "1"
+    ARIA_LOCAL_DEV: "false"

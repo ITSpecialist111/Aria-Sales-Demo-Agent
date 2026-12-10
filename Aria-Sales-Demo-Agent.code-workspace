@@ -1,0 +1,23 @@
+{
+  "folders": [{ "name": "Aria Sales Demo Agent", "path": "." }],
+  "settings": {},
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Aria: local rehearsal",
+        "type": "npm",
+        "script": "dev",
+        "isBackground": true,
+        "problemMatcher": []
+      },
+      {
+        "label": "Aria: verify",
+        "type": "shell",
+        "command": "npm test; if ($LASTEXITCODE -eq 0) { npm run build }; if ($LASTEXITCODE -eq 0) { npm run lint }; exit $LASTEXITCODE",
+        "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+        "problemMatcher": []
+      }
+    ]
+  }
+}

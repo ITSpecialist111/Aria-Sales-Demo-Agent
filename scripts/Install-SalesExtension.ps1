@@ -1534,6 +1534,7 @@ $bundle = @{
     'Media\AcsScreenShareBridge.cs'= [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'integrations\rtbot\AcsScreenShareBridge.cs')))
     'Observability\NeuralTelemetryHub.cs' = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'integrations\rtbot\NeuralTelemetryHub.cs')))
     'Teams\SalesCallCoordinator.cs'= [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'integrations\rtbot\SalesCallCoordinator.cs')))
+    'Teams\CopilotforceReportRenderer.cs' = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'integrations\rtbot\CopilotforceReportRenderer.cs')))
     'Controllers\SalesController.cs'= [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'integrations\rtbot\SalesController.cs')))
     'skills\profiles\default.md'   = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'integrations\rtbot\skills\profiles\default.md')))
     'skills\human-conversation\SKILL.md' = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root 'integrations\rtbot\skills\human-conversation\SKILL.md')))

@@ -8,6 +8,7 @@ import type { Command, Session, SupportedLanguage } from './director.ts'
 import { calculateSurfacePricing, reconcileCallActions, toPresentation } from './director.ts'
 import { shouldPromoteCommitReceiptToCurrentProposal } from './quantumLoom.ts'
 import { ShowcaseModesPanel } from './ShowcaseModesPanel.tsx'
+import { SalesReportsPanel } from './SalesReportsPanel.tsx'
 
 type Props = {
   session: Session
@@ -746,6 +747,22 @@ export function LivePanel({ session, speech, onSpeech, current, send, configEpoc
           </button>
         </form>
       </details>
+
+      <SalesReportsPanel
+        key={`reports:${session.id}:${selected}:${Boolean(selected && (!meeting || meeting.restricted))}`}
+        sessionId={session.id}
+        selectedCallId={selected}
+        meeting={meeting}
+        busy={busy}
+        current={current}
+        send={send}
+        onLiveCapture={onLiveCapture}
+        onSpeech={onSpeech}
+        onDesktopShot={setDesktopShot}
+        onNotice={setNotice}
+        onError={setError}
+        runWithBusy={run}
+      />
 
       <ShowcaseModesPanel
         key={`${session.id}:${selected}:${Boolean(selected && (!meeting || meeting.restricted))}`}

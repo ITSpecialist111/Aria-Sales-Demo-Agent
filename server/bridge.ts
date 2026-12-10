@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { AzureCliCredential } from '@azure/identity'
@@ -25,6 +25,14 @@ import type { LiveMeeting } from '../src/liveTypes.ts'
 import { designSchema, contentSchema, adoptionSchema, siteSchema, compileSite, siteMarkdown } from '../src/siteBuilder.ts'
 import { defaultShowcaseDeck, parsePptxBuffer } from './pptxTools.ts'
 import { buildMeetingSummaryDocx } from './docxExporter.ts'
+import { buildCopilotforceReportDocx } from './salesReportDocx.ts'
+import {
+  COPILOTFORCE_REPORT_PRESETS,
+  copilotforceReportResultSchema,
+  copilotforceReportTypeSchema,
+  synthesizeCopilotforceReportPack,
+  type CopilotforceReportType,
+} from '../src/copilotforceReports.ts'
 import { BridgeTelemetryStore } from './telemetryStore.ts'
 import { SPECIALIST_SKILL_CATALOG } from '../src/meetingSkills.ts'
 
@@ -1694,6 +1702,274 @@ export function bridgeHandler(services: AriaServices) {
 
         await assertCrmBoundary('after')
         result = swarmResult
+      } else if (
+        route === 'POST /api/salesforce/sales-report' ||
+        route === 'POST /api/export/sales-report'
+      ) {
+        const isExport = route === 'POST /api/export/sales-report'
+        const input = z.object({
+          callId: callId.optional(),
+          activeReport: copilotforceReportTypeSchema.default('forecast-waterfall'),
+          accountQuery: z.string().trim().max(120).optional(),
+          opportunityId: z.string().trim().max(32).optional(),
+          quotaTargetUsd: z.number().min(100_000).max(5_000_000_000).optional(),
+          driveDesktop: z.boolean().default(!isExport),
+          includeScreenshot: z.boolean().default(true),
+        }).parse(await readJson(request, 64000))
+
+        const assertReportBoundary = async (phase: 'before' | 'after') => {
+          if (reqAbort.signal.aborted) throw new DOMException('Client disconnected', 'AbortError')
+          if (input.callId) {
+            const state = await services.meeting(input.callId)
+            if (state.restricted) {
+              throw new HttpError(403, phase === 'before'
+                ? 'Internal Copilotforce Sales Report generation is blocked while external participants are present.'
+                : 'External participant joined during Copilotforce Sales Report generation; result withheld.')
+            }
+          } else {
+            const activeCalls = z.array(z.object({ callId: z.string() })).parse(await services.request('/api/meetings'))
+            if (activeCalls.length > 0) {
+              throw new HttpError(409, phase === 'before'
+                ? 'Select the active Teams call before generating a Copilotforce Sales Report so guest DLP boundaries are enforced.'
+                : 'An active Teams call started during Copilotforce Sales Report generation; bind callId to re-run.')
+            }
+          }
+        }
+
+        await assertReportBoundary('before')
+
+        const fetchSfRaw = async (tool: string, args: Record<string, unknown>): Promise<string> => {
+          const rawResp = await services.request('/api/sales/salesforce/query', 'POST', {
+            CallId: input.callId,
+            Tool: tool,
+            Arguments: args,
+          }, undefined, reqAbort.signal) as { result?: string }
+          return typeof rawResp?.result === 'string' ? rawResp.result.trim() : '{}'
+        }
+
+        const reportPayload = await telemetry.trace(
+          {
+            operation: isExport ? 'copilotforce.sales_report_export' : 'copilotforce.sales_report_render',
+            source: 'aria.copilotforce.mcp',
+            kind: 'subagent',
+            callId: input.callId ?? null,
+            orgSensitive: true,
+            attributes: {
+              'report.type': input.activeReport,
+              'report.account': input.accountQuery ?? 'Portfolio',
+            },
+            auditKind: isExport ? 'export.copilotforce_sales_report' : 'mcp.copilotforce_sales_report',
+            auditLabel: `Copilotforce Dynamic Big-Visual Sales Report (${input.activeReport})`,
+            actor: 'Aria Copilotforce Report Engine',
+          },
+          async () => {
+            const acctSearch = input.accountQuery?.trim() || 'Alpine Meridian'
+            const toolsInvoked: string[] = [
+              'get_sales_dashboard',
+              'get_pipeline_summary',
+              'get_account_360',
+              'search_contacts',
+            ]
+
+            const [dashboardRaw, pipelineRaw, account360Raw, contactsRaw] = await Promise.all([
+              fetchSfRaw('get_sales_dashboard', {}).catch(() => '{}'),
+              fetchSfRaw('get_pipeline_summary', {}),
+              fetchSfRaw('get_account_360', { account_name: acctSearch }).catch(() => '{}'),
+              fetchSfRaw('search_contacts', { limit: 10 }).catch(() => '{}'),
+            ])
+
+            const explicitAccountScope =
+              Boolean(input.accountQuery?.trim()) ||
+              input.activeReport === 'stakeholder-map' ||
+              input.activeReport === 'close-plan'
+
+            let resolvedAccountId = ''
+            let resolvedOppId = input.opportunityId?.trim() || ''
+            try {
+              const accParsed = JSON.parse(account360Raw) as {
+                account?: { id?: string; name?: string }
+                opportunities?: Array<{ id?: string }>
+              }
+              if (accParsed?.account?.id) resolvedAccountId = String(accParsed.account.id)
+              if (!resolvedOppId && accParsed?.opportunities?.[0]?.id) {
+                resolvedOppId = String(accParsed.opportunities[0].id)
+              }
+              if (!resolvedOppId) {
+                const pipeParsed = JSON.parse(pipelineRaw) as {
+                  pipeline?: Array<{ opportunities?: Array<{ id?: string; account_name?: string }> }>
+                }
+                const allOpps = (pipeParsed.pipeline ?? []).flatMap(s => s.opportunities ?? [])
+                const accMatch = accParsed?.account?.name
+                  ? allOpps.find(o => o.account_name?.toLowerCase() === accParsed.account!.name!.toLowerCase())
+                  : explicitAccountScope
+                    ? allOpps.find(o => o.account_name?.toLowerCase().includes(acctSearch.toLowerCase()))
+                    : undefined
+                resolvedOppId = explicitAccountScope
+                  ? String(accMatch?.id ?? '')
+                  : String((accMatch ?? allOpps[0])?.id ?? '')
+              }
+            } catch { /* ignore malformed optional JSON */ }
+
+            const timelineRecordId = resolvedAccountId || resolvedOppId
+            const [dealDeskRaw, timelineRaw, complianceRaw] = await Promise.all([
+              resolvedOppId
+                ? (() => { toolsInvoked.push('get_deal_desk_status'); return fetchSfRaw('get_deal_desk_status', { opportunity_id: resolvedOppId }).catch(() => '{}') })()
+                : Promise.resolve('{}'),
+              timelineRecordId
+                ? (() => { toolsInvoked.push('get_activity_timeline'); return fetchSfRaw('get_activity_timeline', { record_id: timelineRecordId, limit: 5 }).catch(() => '{}') })()
+                : Promise.resolve('{}'),
+              timelineRecordId
+                ? (() => { toolsInvoked.push('get_compliance_flags'); return fetchSfRaw('get_compliance_flags', { record_id: timelineRecordId }).catch(() => '{}') })()
+                : Promise.resolve('{}'),
+            ])
+
+            await assertReportBoundary('after')
+
+            const synthesized = synthesizeCopilotforceReportPack({
+              activeReport: input.activeReport,
+              dashboardRaw,
+              pipelineRaw,
+              contactsRaw,
+              account360Raw,
+              dealDeskRaw,
+              dealDeskOpportunityId: resolvedOppId || undefined,
+              complianceRaw,
+              timelineRaw,
+              quotaTargetUsd: input.quotaTargetUsd,
+              explicitAccountScope,
+              requestedAccountQuery: explicitAccountScope ? acctSearch : input.accountQuery?.trim(),
+            })
+
+            let desktopApplied = false
+            let desktopShotBytes: Buffer | null = null
+            if (input.driveDesktop || (isExport && input.includeScreenshot)) {
+              try {
+                await services.request('/api/sales/desktop/action', 'POST', {
+                  callId: input.callId,
+                  action: 'custom-html',
+                  title: synthesized.reportTitle,
+                  html: synthesized.previewHtml,
+                  OrgSensitive: true,
+                }, undefined, reqAbort.signal)
+                await assertReportBoundary('after')
+                if (input.driveDesktop && input.callId) {
+                  await services.request(`/api/sales/calls/${input.callId}/share`, 'POST', { active: true }, undefined, reqAbort.signal).catch(() => null)
+                }
+                const presetMeta = COPILOTFORCE_REPORT_PRESETS.find(p => p.id === input.activeReport)
+                if (input.driveDesktop && presetMeta) {
+                  await services.request('/api/sales/desktop/action', 'POST', {
+                    callId: input.callId,
+                    action: 'telestrate',
+                    telestrateMode: 'ring',
+                    selector: presetMeta.spotlightSelector,
+                    badge: synthesized.statusBadge,
+                    secondaryText: synthesized.reportTitle.toUpperCase(),
+                  }, undefined, reqAbort.signal).catch(() => null)
+                }
+                desktopApplied = input.driveDesktop
+                const suffix = input.callId ? `?callId=${encodeURIComponent(input.callId)}` : ''
+                desktopShotBytes = await services.requestBytes(`/api/sales/desktop/screenshot${suffix}`, reqAbort.signal).catch(() => null)
+              } catch (err) {
+                if (err instanceof HttpError) throw err
+                desktopApplied = false
+              }
+            }
+
+            await assertReportBoundary('after')
+
+            if (isExport) {
+              const docxBuffer = await buildCopilotforceReportDocx(synthesized, desktopShotBytes)
+              await assertReportBoundary('after')
+              const root = new URL('../artifacts/', import.meta.url)
+              const baseName = `aria-copilotforce-${input.activeReport}-${randomUUID()}`
+              const mdUrl = new URL(`${baseName}.md`, root)
+              const htmlUrl = new URL(`${baseName}.html`, root)
+              const docxUrl = new URL(`${baseName}.docx`, root)
+              await mkdir(root, { recursive: true })
+              try {
+                await writeFile(mdUrl, synthesized.markdownReport, { flag: 'wx' })
+                await writeFile(htmlUrl, synthesized.previewHtml, { flag: 'wx' })
+                await writeFile(docxUrl, docxBuffer, { flag: 'wx' })
+                await assertReportBoundary('after')
+              } catch (writeOrDlpErr) {
+                await Promise.all([
+                  rm(mdUrl, { force: true }).catch(() => null),
+                  rm(htmlUrl, { force: true }).catch(() => null),
+                  rm(docxUrl, { force: true }).catch(() => null),
+                ])
+                throw writeOrDlpErr
+              }
+              return {
+                ok: true,
+                activeReport: input.activeReport,
+                reportTitle: synthesized.reportTitle,
+                docxPath: `artifacts\\${baseName}.docx`,
+                htmlPath: `artifacts\\${baseName}.html`,
+                markdownPath: `artifacts\\${baseName}.md`,
+                filename: `${baseName}.docx`,
+                htmlFilename: `${baseName}.html`,
+                docxBase64: docxBuffer.toString('base64'),
+                screenshotEmbedded: Boolean(desktopShotBytes && desktopShotBytes.byteLength > 64),
+              }
+            }
+
+            return copilotforceReportResultSchema.parse({
+              ok: true,
+              ...synthesized,
+              toolsInvoked,
+              desktopApplied,
+              desktopShotDataUrl: desktopShotBytes && desktopShotBytes.byteLength > 0
+                ? `data:image/jpeg;base64,${desktopShotBytes.toString('base64')}`
+                : undefined,
+            })
+          },
+        )
+
+        await assertReportBoundary('after')
+        result = reportPayload
+      } else if (route === 'POST /api/salesforce/sales-report/switch') {
+        const input = z.object({
+          callId: callId.optional(),
+          activeReport: copilotforceReportTypeSchema,
+        }).parse(await readJson(request, 16000))
+
+        const assertSwitchBoundary = async () => {
+          if (input.callId) {
+            const st = await services.meeting(input.callId)
+            if (st.restricted) throw new HttpError(403, 'Switching internal Copilotforce report views is blocked while external guests are present.')
+          } else {
+            const activeCalls = z.array(z.object({ callId: z.string() })).parse(await services.request('/api/meetings'))
+            if (activeCalls.length > 0) throw new HttpError(409, 'Select the active Teams call before driving the Copilotforce report stage.')
+          }
+        }
+        await assertSwitchBoundary()
+
+        const targetPreset = COPILOTFORCE_REPORT_PRESETS.find((p): p is typeof p & { id: CopilotforceReportType } => p.id === input.activeReport)!
+        await services.request('/api/sales/desktop/action', 'POST', {
+          callId: input.callId,
+          action: 'click',
+          selector: `#report-tab-${input.activeReport}`,
+        }, undefined, reqAbort.signal)
+        await services.request('/api/sales/desktop/action', 'POST', {
+          callId: input.callId,
+          action: 'telestrate',
+          telestrateMode: 'ring',
+          selector: targetPreset.spotlightSelector,
+          badge: targetPreset.label.toUpperCase(),
+          secondaryText: `COPILOTFORCE · ${targetPreset.officialSkill.toUpperCase()}`,
+        }, undefined, reqAbort.signal).catch(() => null)
+        await assertSwitchBoundary()
+
+        const suffix = input.callId ? `?callId=${encodeURIComponent(input.callId)}` : ''
+        const shotBytes = await services.requestBytes(`/api/sales/desktop/screenshot${suffix}`, reqAbort.signal).catch(() => null)
+        await assertSwitchBoundary()
+        result = {
+          ok: true,
+          activeReport: input.activeReport,
+          desktopShotDataUrl: shotBytes && shotBytes.byteLength > 0
+            ? `data:image/jpeg;base64,${shotBytes.toString('base64')}`
+            : null,
+        }
       } else if (route === 'POST /api/salesforce/commit') {
         const input = z.object({
           idempotencyKey: z.string().trim().min(8).max(120),

@@ -36,6 +36,20 @@ Builds upon [Aria Realtime Teams Facilitator](https://github.com/ITSpecialist111
 | ![Aria Quantum-Dot Studio](./docs/screenshots/07-aria-quantum-dot-studio.png) | ![Aria 3D Neural Mind Starfield](./docs/screenshots/08-aria-neural-mind-starfield.png) |
 | **Quantum-Dot Studio (`src/Avatar.tsx` + `src/App.tsx`)** with live D-ID presence, 6-minute run-of-show bar, and MEDDICC `SKILL.md` lenses. | **8-Lobe WebGL `Three.js` Connectome** (`105` neurons, `120` synapses) tracing live thoughts, IQ memories, and Guest DLP boundaries. |
 
+### Dynamic Copilotforce Big-Screen Executive Sales Reports (`1280×720` SLDS 2 Cosmos SVG)
+
+Modeled on official **Copilotforce** Native Mosaic skills (`forecast-narrative`, `team-pipeline`, `stakeholder-map`, `close-plan`, and `deal-review`) paired with **Salesforce SLDS 2 ("Cosmos")** + **Microsoft Work IQ** design tokens. Aria builds, switches tabs, and telestrates all 4 vector report views live by voice on Microsoft Teams (`build_dynamic_sales_report`) or exports an executive `.docx` + `.html` + `.md` package from Studio:
+
+| 01 · Forecast Bridge Waterfall & Quota Meter | 02 · Dual-Layer Stage Funnel & Maturity Donut |
+| :---: | :---: |
+| ![Copilotforce Forecast Waterfall](./docs/screenshots/09-aria-copilotforce-forecast-waterfall.png) | ![Copilotforce Pipeline Funnel and Mix](./docs/screenshots/10-aria-copilotforce-pipeline-funnel.png) |
+| **`forecast-narrative`:** Quota Attainment Bullet Meter + 6-step Running-Total Waterfall Bridge (`Won QTD` -> `Commit` -> `Proposal` -> `Gate Risk` -> `Net Landing`) with direct currency labels. | **`team-pipeline`:** Dual-encoding Horizontal Stage Funnel (Total Book vs. Weighted Core), trigonometric Weighted Maturity Donut, and Rep/Owner Leaderboard. |
+
+| 03 · Buying Committee Power × Stance Heatmap | 04 · Mutual Close Plan Swimlane & MEDDICC |
+| :---: | :---: |
+| ![Copilotforce Stakeholder Heatmap](./docs/screenshots/11-aria-copilotforce-stakeholder-heatmap.png) | ![Copilotforce Close Plan and MEDDICC](./docs/screenshots/12-aria-copilotforce-close-plan-meddicc.png) |
+| **`stakeholder-map`:** 3×3 Diverging Power × Support Matrix highlighting mobilized C-Suite sponsors (`CIO+CISO`), missing-email hygiene risks (`CFO`), and unthreaded `BUYER GAP` cells. | **`close-plan` & `deal-review`:** 5-Gate Dated Path-to-Signature Swimlane (`US` / `CUSTOMER` / `JOINT` + Crimson Deal Desk blockers) and 6-pillar MEDDICC Scorecard. |
+
 > Every image in [`./docs/screenshots/`](./docs/screenshots/) and [`./public/aria-avatar-poster.png`](./public/aria-avatar-poster.md) includes a paired `.md` companion document.
 
 ---

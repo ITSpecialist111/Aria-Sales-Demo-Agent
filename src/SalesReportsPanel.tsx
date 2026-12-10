@@ -296,6 +296,39 @@ export function SalesReportsPanel({
           </div>
         </form>
 
+        <details style={{ background: '#111115', border: '1px solid #27272A', borderRadius: 8, padding: '8px 12px' }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 13 }}>
+            Executive Voice Conversation Guide — Spoken Questions for Aria on Teams
+          </summary>
+          <div className="stack" style={{ marginTop: 8, gap: 6 }}>
+            {COPILOTFORCE_REPORT_PRESETS.map(p => (
+              <div
+                key={p.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '6px 8px',
+                  borderRadius: 6,
+                  background: '#18181F',
+                }}
+              >
+                <small style={{ flex: 1 }}>
+                  <strong>{p.label}:</strong> &ldquo;{p.headlinePrompt}&rdquo;
+                </small>
+                <button
+                  type="button"
+                  disabled={Boolean(busy) || guestRestricted}
+                  onClick={() => handleGenerateReport(p.id)}
+                >
+                  Run Live
+                </button>
+              </div>
+            ))}
+          </div>
+        </details>
+
         {exportReceipt && !guestRestricted && (
           <small style={{ color: '#A1A1AA' }}>
             <strong>Saved Artifacts:</strong> <code>{exportReceipt.docxPath}</code> · <code>{exportReceipt.htmlPath}</code> · <code>{exportReceipt.markdownPath}</code>

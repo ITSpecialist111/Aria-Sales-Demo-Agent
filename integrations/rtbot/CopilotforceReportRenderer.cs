@@ -20,6 +20,12 @@ internal static class CopilotforceReportRenderer
         double RiskAdjustedLandingUsd,
         double QuotaTargetUsd,
         int AttainmentPct,
+        double OverduePipelineUsd,
+        int OverdueDealCount,
+        double InstalledBaseRenewalUsd,
+        int InstalledBaseDealCount,
+        double ForwardWaveUsd,
+        int ActiveAccountCount,
         int OpportunityCount,
         int StakeholderCount,
         string AccountFocus,
@@ -104,6 +110,9 @@ internal static class CopilotforceReportRenderer
         return s switch
         {
             "pipeline" or "pipeline-velocity" or "funnel" or "team-pipeline" => "pipeline-velocity",
+            "opportunities" or "opportunities-desk" or "deals" or "top-deals" or "mega-deals" => "opportunities-desk",
+            "growth" or "sales-growth" or "revenue-growth" or "expansion" => "sales-growth",
+            "churn" or "churn-retention" or "retention" or "renewals" or "overdue" or "slippage" => "churn-retention",
             "stakeholder" or "stakeholders" or "stakeholder-map" or "contacts" or "account-360" => "stakeholder-map",
             "close-plan" or "closeplan" or "meddicc" or "deal-review" or "deal-desk" => "close-plan",
             _ => "forecast-waterfall",
@@ -116,6 +125,8 @@ internal static class CopilotforceReportRenderer
         double? requestedQuotaUsd,
         JsonNode? dashDoc,
         JsonNode? pipeDoc,
+        JsonNode? oppsDoc,
+        JsonNode? accountsDoc,
         JsonNode? accDoc,
         JsonNode? conDoc,
         JsonNode? dealDeskDoc,
@@ -189,6 +200,45 @@ internal static class CopilotforceReportRenderer
                     string badge = oProb >= 75 ? "COMMIT" : (oProb >= 50 && oAmt >= 1_500_000 ? "AT RISK" : "BEST CASE");
                     deals.Add(new DealItem(oid, oName, oAcc, oOwner, oAmt, stName, oProb, closeDate, badge));
                 }
+            }
+        }
+
+        Dictionary<string, string> dealTypes = new(StringComparer.Ordinal);
+        if (oppsDoc?["opportunities"] is JsonArray searchedOppsArr)
+        {
+            foreach (JsonNode? rawO in searchedOppsArr)
+            {
+                if (rawO is not JsonObject oObj) continue;
+                string? oid = oObj["id"]?.GetValue<string>();
+                string? tp = oObj["type"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(oid) && !string.IsNullOrWhiteSpace(tp))
+                {
+                    dealTypes[oid] = tp;
+                }
+                if (string.IsNullOrWhiteSpace(oid) || !seenDeals.Add(oid))
+                {
+                    string? ownerName = oObj["owner_name"]?.GetValue<string>() ?? oObj["owner"]?.GetValue<string>();
+                    int mIdx = deals.FindIndex(d => d.Id == oid);
+                    if (mIdx >= 0 && !string.IsNullOrWhiteSpace(ownerName) && deals[mIdx].Owner == "Enterprise AE")
+                    {
+                        deals[mIdx] = deals[mIdx] with { Owner = ownerName };
+                    }
+                    continue;
+                }
+                if (oObj["name"]?.GetValue<string>() is not { Length: > 0 } oName ||
+                    oObj["amount"] is not JsonValue oAmtVal || !oAmtVal.TryGetValue<double>(out double oAmt) || !double.IsFinite(oAmt))
+                {
+                    continue;
+                }
+                string oAcc = oObj["account_name"]?.GetValue<string>() ?? "Enterprise Account";
+                string oOwner = oObj["owner_name"]?.GetValue<string>() ?? "Enterprise AE";
+                int oProb = oObj["probability"] is JsonValue pv && pv.TryGetValue<double>(out double pd) && double.IsFinite(pd)
+                    ? (int)Math.Clamp(Math.Round(pd), 0, 100)
+                    : 50;
+                string closeDate = oObj["close_date"]?.GetValue<string>() ?? "2026-12-28";
+                string stageStr = oObj["stage_name"]?.GetValue<string>() ?? "Open";
+                string badge = oProb >= 75 ? "COMMIT" : (oProb >= 50 && oAmt >= 1_500_000 ? "AT RISK" : "BEST CASE");
+                deals.Add(new DealItem(oid, oName, oAcc, oOwner, oAmt, stageStr, oProb, closeDate, badge));
             }
         }
 
@@ -282,9 +332,90 @@ internal static class CopilotforceReportRenderer
         bool hasExecSupporter = stakeholders.Any(s => s.Power == "High power" && s.Stance == "Supporter");
         bool hasMissingEmail = stakeholders.Any(s => s.MissingEmail);
 
+        string refIso = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string refMonthStart = refIso[..7] + "-01";
+        DateTime refDt = DateTime.UtcNow.Date;
+        double overdueUsd = 0, installedBaseUsd = 0, newLogoUsd = 0;
+        int overdueCnt = 0, installedBaseCnt = 0;
+        List<(DealItem Deal, int DaysOverdue, string Category)> churnItems = [];
+
+        foreach (DealItem d in deals)
+        {
+            string tp = dealTypes.TryGetValue(d.Id, out string? tVal) ? tVal.ToLowerInvariant() : string.Empty;
+            bool isInstalled = tp.Contains("existing") || tp.Contains("upgrade") || tp.Contains("replacement") || tp.Contains("renewal")
+                || d.Name.Contains("Renewal", StringComparison.OrdinalIgnoreCase)
+                || d.Name.Contains("Refresh", StringComparison.OrdinalIgnoreCase)
+                || d.Name.Contains("Upgrade", StringComparison.OrdinalIgnoreCase);
+            if (isInstalled) { installedBaseUsd += d.Amount; installedBaseCnt++; }
+            else { newLogoUsd += d.Amount; }
+
+            bool isOverdue = d.CloseDate.Length >= 10 && string.CompareOrdinal(d.CloseDate[..10], refMonthStart) < 0;
+            int daysPast = 0;
+            if (isOverdue && DateTime.TryParseExact(d.CloseDate[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTime cd))
+            {
+                daysPast = Math.Max(1, (int)(refDt - cd.Date).TotalDays);
+            }
+            if (isOverdue)
+            {
+                overdueUsd += d.Amount;
+                overdueCnt++;
+                churnItems.Add((d, daysPast, "OVERDUE SLIP"));
+            }
+            else if (isInstalled || d.Badge == "AT RISK")
+            {
+                churnItems.Add((d, 0, isInstalled ? "RENEWAL / UPGRADE" : "GATE RISK"));
+            }
+        }
+        churnItems.Sort((a, b) =>
+            ((b.DaysOverdue > 0 ? 1e9 : 0) + b.Deal.Amount).CompareTo((a.DaysOverdue > 0 ? 1e9 : 0) + a.Deal.Amount));
+        int retentionHealthPct = totalPipe > 0 ? (int)Math.Clamp(Math.Round(((totalPipe - overdueUsd) / totalPipe) * 100.0), 0, 100) : 100;
+
+        int activeAccounts = accountsDoc?["total"] is JsonValue atv && atv.TryGetValue<int>(out int ati) && ati > 0
+            ? ati
+            : Math.Max((accountsDoc?["accounts"] as JsonArray)?.Count ?? 0, deals.Select(d => d.Account).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        int weightedYieldPct = totalPipe > 0 ? (int)Math.Round((weightedPipe / totalPipe) * 100.0) : 0;
+        int effectiveConvPct = winRatePct > 0 ? winRatePct : weightedYieldPct;
+        string effectiveConvLbl = winRatePct > 0 ? $"{winRatePct}% win rate" : $"{weightedYieldPct}% weighted yield";
+
+        int refYr = DateTime.UtcNow.Year;
+        int nextYr = DateTime.UtcNow.Month == 12 ? refYr + 1 : refYr;
+        string curYm = refIso[..7];
+        (string Label, Func<string, bool> Match)[] waveDefs =
+        [
+            ("Carryover", ym => string.CompareOrdinal(ym, curYm) < 0),
+            (curYm, ym => ym == curYm),
+            ($"Q1 {nextYr}", ym => string.CompareOrdinal(ym, $"{nextYr}-01") >= 0 && string.CompareOrdinal(ym, $"{nextYr}-03") <= 0),
+            ($"Q2 {nextYr}", ym => string.CompareOrdinal(ym, $"{nextYr}-04") >= 0 && string.CompareOrdinal(ym, $"{nextYr}-06") <= 0),
+            ($"H2 {nextYr}+", ym => string.CompareOrdinal(ym, $"{nextYr}-07") >= 0),
+        ];
+        double[] waveGross = new double[5];
+        double[] waveWt = new double[5];
+        int[] waveCnt = new int[5];
+        foreach (DealItem d in deals)
+        {
+            string ym = d.CloseDate.Length >= 7 ? d.CloseDate[..7] : curYm;
+            int slot = 1;
+            for (int w = 0; w < waveDefs.Length; w++)
+            {
+                if (waveDefs[w].Match(ym)) { slot = w; break; }
+            }
+            waveGross[slot] += d.Amount;
+            waveWt[slot] += d.Amount * (d.Prob / 100.0);
+            waveCnt[slot]++;
+        }
+        double forwardWaveUsd = waveGross[2] + waveGross[3] + waveGross[4];
+        var megaDeals = deals.Where(d => d.Amount >= 1_000_000).ToList();
+        double megaDealsUsd = megaDeals.Sum(d => d.Amount);
+        var highProbDeals = deals.Where(d => d.Prob >= 75).ToList();
+        double highProbUsd = highProbDeals.Sum(d => d.Amount);
+
         string statusBadge = activeReport switch
         {
             "pipeline-velocity" => $"{stages.Count} ACTIVE STAGES",
+            "opportunities-desk" => $"{megaDeals.Count} MEGA-DEALS",
+            "sales-growth" => forwardWaveUsd > waveGross[1] && waveGross[1] > 0 ? $"{forwardWaveUsd / waveGross[1]:F1}× H1 SURGE" : "GROWTH WAVE",
+            "churn-retention" => overdueCnt > 0 ? $"{overdueCnt} OVERDUE RISKS" : "RETENTION HEALTHY",
             "stakeholder-map" => hasExecSupporter && !hasMissingEmail ? "MULTI-THREADED" : "THREADING RISK",
             "close-plan" => dealDeskUnapproved ? "DEAL DESK GATE" : "ON CLOSE TRACK",
             _ => $"{attainmentPct}% TO QUOTA",
@@ -293,6 +424,11 @@ internal static class CopilotforceReportRenderer
         string headline = activeReport switch
         {
             "pipeline-velocity" => $"{FmtUsd(totalPipe)} Open Pipeline · {FmtUsd(weightedPipe)} Weighted Book",
+            "opportunities-desk" => $"{oppCount} Open Opportunities · {megaDeals.Count} Mega-Deals ({FmtUsd(megaDealsUsd)})",
+            "sales-growth" => $"{FmtUsd(forwardWaveUsd > 0 ? forwardWaveUsd : totalPipe)} Forward Growth Wave · {FmtUsd(installedBaseUsd)} Expansion",
+            "churn-retention" => overdueCnt > 0
+                ? $"{FmtUsd(overdueUsd)} Overdue Slippage ({overdueCnt} Deals) · {retentionHealthPct}% Book On-Track"
+                : $"{retentionHealthPct}% Retention Health · {FmtUsd(installedBaseUsd)} Installed-Base Renewals",
             "stakeholder-map" => $"{accName} · {stakeholders.Count} Mapped Stakeholders ({accHealth} Health)",
             "close-plan" => leadDeal is not null
                 ? $"{leadDeal.Name} · {FmtUsd(leadDeal.Amount)} · Target {leadDeal.CloseDate}"
@@ -303,14 +439,20 @@ internal static class CopilotforceReportRenderer
         string subtitle = activeReport switch
         {
             "pipeline-velocity" => $"{oppCount} active deals · {FmtUsd(avgDealSize)} avg deal · {recentLeads} inbound leads",
+            "opportunities-desk" => $"{FmtUsd(highProbUsd)} high-probability (≥75%) · {FmtUsd(avgDealSize)} avg deal · Deal Desk: {dealDeskStatus}",
+            "sales-growth" => $"{activeAccounts} enterprise accounts · {FmtUsd(newLogoUsd)} new-logo acquisition · {effectiveConvLbl}",
+            "churn-retention" => $"{installedBaseCnt} customer upgrade/replacement deals ({FmtUsd(installedBaseUsd)}) · {activeAccounts} accounts monitored",
             "stakeholder-map" => $"{accIndustry} · {(hasExecSupporter ? "C-Suite supporter active" : "Executive buyer gap flagged")}",
             "close-plan" => $"Deal Desk: {dealDeskStatus} · Compliance: {complianceSummary}",
-            _ => $"{FmtUsd(totalPipe)} open book across {oppCount} deals · {FmtUsd(wonQtdUsd)} Won QTD · {winRatePct}% win rate",
+            _ => $"{FmtUsd(totalPipe)} open book across {oppCount} deals · {(wonQtdUsd > 0 ? $"{FmtUsd(wonQtdUsd)} Won QTD · " : string.Empty)}{effectiveConvLbl}",
         };
 
         string spotlightSelector = activeReport switch
         {
             "pipeline-velocity" => "#viz-funnel",
+            "opportunities-desk" => "#viz-opportunities",
+            "sales-growth" => "#viz-growth",
+            "churn-retention" => "#viz-churn",
             "stakeholder-map" => "#viz-heatmap",
             "close-plan" => "#viz-closeplan",
             _ => "#viz-waterfall",
@@ -535,6 +677,133 @@ internal static class CopilotforceReportRenderer
         }
         string meddiccSvg = $"<svg viewBox='0 0 448 258' width='100%' height='258'>{medSb}</svg>";
 
+        // 5. Ranked Top Opportunities Lollipop SVG
+        StringBuilder oppLolSb = new();
+        var topSixOpps = deals.Take(6).ToList();
+        double maxOpp = Math.Max(1.0, topSixOpps.Select(d => d.Amount).DefaultIfEmpty(1.0).Max());
+        for (int i = 0; i < topSixOpps.Count; i++)
+        {
+            var d = topSixOpps[i];
+            int oy = 12 + i * 53;
+            int barLen = Math.Max(16, (int)Math.Round((d.Amount / maxOpp) * 298.0));
+            int tipX = 236 + barLen;
+            string col = d.Prob >= 75 ? "#2E844A" : (d.Prob >= 60 ? "#0176D3" : "#C86400");
+            string sName = d.Name.Length > 29 ? d.Name[..28] + "…" : d.Name;
+            string sAcc = d.Account.Length > 22 ? d.Account[..21] + "…" : d.Account;
+            string sStg = d.Stage.Length > 18 ? d.Stage[..18] : d.Stage;
+            oppLolSb.Append(CultureInfo.InvariantCulture,
+                $"<rect x='4' y='{oy}' width='658' height='45' rx='9' fill='{(i % 2 == 0 ? "#F8FAFD" : "#FFFFFF")}' stroke='#E8EFF8'/>" +
+                $"<text x='14' y='{oy + 18}' fill='#032D60' font-size='12.5' font-weight='800'>{Esc(sName)}</text>" +
+                $"<text x='14' y='{oy + 34}' fill='#64748B' font-size='10.5' font-weight='600'>{Esc(sAcc)} · {Esc(d.CloseDate)}</text>" +
+                $"<rect x='236' y='{oy + 17}' width='298' height='11' rx='5.5' fill='#E9F1FA'/>" +
+                $"<rect x='236' y='{oy + 17}' width='{barLen}' height='11' rx='5.5' fill='{col}'/>" +
+                $"<circle cx='{tipX}' cy='{oy + 22.5:F1}' r='14' fill='{col}' stroke='#FFFFFF' stroke-width='2'/>" +
+                $"<text x='{tipX}' y='{oy + 26.5:F1}' text-anchor='middle' fill='#FFFFFF' font-size='9.5' font-weight='800'>{d.Prob}%</text>" +
+                $"<text x='650' y='{oy + 20}' text-anchor='end' fill='#032D60' font-size='14' font-weight='800'>{Esc(FmtUsd(d.Amount))}</text>" +
+                $"<text x='650' y='{oy + 35}' text-anchor='end' fill='{col}' font-size='10' font-weight='800'>{Esc(sStg)}</text>");
+        }
+        string oppLollipopSvg = $"<svg viewBox='0 0 668 334' width='100%' height='334'>{oppLolSb}</svg>";
+
+        // 6. Sales Growth Trajectory SVG
+        double[] cumWt = new double[5];
+        double runWt = 0;
+        for (int i = 0; i < 5; i++) { runWt += waveWt[i]; cumWt[i] = runWt; }
+        double maxGr = Math.Max(1.0, Enumerable.Range(0, 5).Select(i => Math.Max(waveGross[i], cumWt[i])).Max()) * 1.15;
+        const int grTop = 30, grBottom = 286, grH = 256;
+        int GyFor(double v) => (int)Math.Round(grBottom - (Math.Max(0, v) / maxGr) * grH);
+        StringBuilder grColsSb = new();
+        StringBuilder grCurveSb = new();
+        StringBuilder grNodesSb = new();
+        for (int i = 0; i < 5; i++)
+        {
+            int cx = 96 + i * 124;
+            int gT = GyFor(waveGross[i]);
+            int wT = GyFor(waveWt[i]);
+            int cy = GyFor(cumWt[i]);
+            grColsSb.Append(CultureInfo.InvariantCulture,
+                $"<rect x='{cx - 30}' y='{gT}' width='28' height='{Math.Max(4, grBottom - gT)}' rx='6' fill='#90C2F9'/>" +
+                $"<rect x='{cx + 2}' y='{wT}' width='28' height='{Math.Max(4, grBottom - wT)}' rx='6' fill='#0176D3'/>" +
+                $"<text x='{cx}' y='{grBottom + 20}' text-anchor='middle' fill='#032D60' font-size='12' font-weight='800'>{Esc(waveDefs[i].Label)}</text>" +
+                $"<text x='{cx}' y='{grBottom + 35}' text-anchor='middle' fill='#64748B' font-size='10.5' font-weight='600'>{waveCnt[i]} deals · {Esc(FmtUsd(waveGross[i]))}</text>");
+            if (i == 0) grCurveSb.Append(CultureInfo.InvariantCulture, $"M {cx} {cy}");
+            else
+            {
+                int prevCx = 96 + (i - 1) * 124;
+                int prevCy = GyFor(cumWt[i - 1]);
+                int midX = (prevCx + cx) / 2;
+                grCurveSb.Append(CultureInfo.InvariantCulture, $" C {midX} {prevCy}, {midX} {cy}, {cx} {cy}");
+            }
+            grNodesSb.Append(CultureInfo.InvariantCulture,
+                $"<circle cx='{cx}' cy='{cy}' r='6' fill='#2E844A' stroke='#FFFFFF' stroke-width='2'/>" +
+                $"<rect x='{cx - 34}' y='{Math.Max(4, cy - 25)}' width='68' height='17' rx='5' fill='#E6F7ED'/>" +
+                $"<text x='{cx}' y='{Math.Max(16, cy - 13)}' text-anchor='middle' fill='#1E6B38' font-size='10.5' font-weight='800'>{Esc(FmtUsd(cumWt[i]))}</text>");
+        }
+        string growthSvg = $"<svg viewBox='0 0 668 334' width='100%' height='334'>{grColsSb}<path d='{grCurveSb}' fill='none' stroke='#2E844A' stroke-width='3.5'/>{grNodesSb}<line x1='48' y1='{grBottom}' x2='652' y2='{grBottom}' stroke='#CBD5E1' stroke-width='1.5'/></svg>";
+
+        // 7. Customer Churn & Overdue Slippage Radar SVG
+        double protectedBook = Math.Max(0, totalPipe - overdueUsd - slipRiskUsd);
+        (string Lbl, string Sub, double Val, string Col)[] churnBands =
+        [
+            ("On-Schedule Protected Book", "Healthy future close dates", protectedBook, "#2E844A"),
+            ("Installed-Base Upgrades & Renewals", $"{installedBaseCnt} existing customer expansions", installedBaseUsd, "#0176D3"),
+            ("Unapproved Gate / Slip Exposure", "High-value deals needing Deal Desk sign-off", slipRiskUsd, "#C86400"),
+            ("Overdue Close-Date Slippage", $"{overdueCnt} deals past CloseDate · Immediate churn risk", overdueUsd, "#BA0517"),
+        ];
+        double maxChBand = Math.Max(1.0, Math.Max(totalPipe, churnBands.Max(b => b.Val)));
+        StringBuilder chSb = new();
+        for (int i = 0; i < churnBands.Length; i++)
+        {
+            var b = churnBands[i];
+            int by = 8 + i * 45;
+            int bw = Math.Max(10, (int)Math.Round((b.Val / maxChBand) * 300.0));
+            chSb.Append(CultureInfo.InvariantCulture,
+                $"<text x='10' y='{by + 16}' fill='#032D60' font-size='12' font-weight='800'>{Esc(b.Lbl)}</text>" +
+                $"<text x='10' y='{by + 30}' fill='#64748B' font-size='10.5' font-weight='600'>{Esc(b.Sub)}</text>" +
+                $"<rect x='276' y='{by + 8}' width='300' height='18' rx='6' fill='#EDF3FA'/>" +
+                $"<rect x='276' y='{by + 8}' width='{bw}' height='18' rx='6' fill='{b.Col}'/>" +
+                $"<text x='656' y='{by + 22}' text-anchor='end' fill='{b.Col}' font-size='13.5' font-weight='800'>{Esc(FmtUsd(b.Val))}</text>");
+        }
+        var topScatter = churnItems.Take(5).OrderBy(x => x.DaysOverdue).ToList();
+        int maxDays = Math.Max(60, topScatter.Select(x => x.DaysOverdue).DefaultIfEmpty(60).Max());
+        chSb.Append(CultureInfo.InvariantCulture,
+            $"<line x1='10' y1='196' x2='658' y2='196' stroke='#DCE5F2'/>" +
+            $"<text x='10' y='214' fill='#032D60' font-size='11.5' font-weight='800'>SLIPPAGE &amp; RENEWAL SEVERITY TIMELINE (ORDERED BY OVERDUE AGE)</text>" +
+            $"<rect x='10' y='222' width='648' height='106' rx='12' fill='#F8FAFD' stroke='#E2E8F0'/>" +
+            $"<line x1='48' y1='266' x2='620' y2='266' stroke='#CBD5E1' stroke-width='1.5'/>" +
+            $"<text x='48' y='319' fill='#0176D3' font-size='10' font-weight='700'>Upcoming Renewal →</text>" +
+            $"<text x='334' y='319' text-anchor='middle' fill='#C86400' font-size='10' font-weight='700'>Moderate Slippage →</text>" +
+            $"<text x='620' y='319' text-anchor='end' fill='#BA0517' font-size='10' font-weight='800'>Severe Overdue ({maxDays}d+)</text>");
+        for (int i = 0; i < topScatter.Count; i++)
+        {
+            var it = topScatter[i];
+            double span = topScatter.Count > 1 ? 512.0 / (topScatter.Count - 1) : 0;
+            int sx = topScatter.Count == 1 ? 334 : (int)Math.Round(78 + i * span);
+            const int sy = 266;
+            const int rad = 19;
+            string col = it.Category == "OVERDUE SLIP" ? "#BA0517" : (it.Category == "RENEWAL / UPGRADE" ? "#0176D3" : "#C86400");
+            string sAcc = it.Deal.Account.Length > 13 ? it.Deal.Account[..12] + "…" : it.Deal.Account;
+            string agePill = it.DaysOverdue > 0 ? $"+{it.DaysOverdue}d past" : "On-Track";
+            chSb.Append(CultureInfo.InvariantCulture,
+                $"<circle cx='{sx}' cy='{sy}' r='{rad}' fill='{col}' stroke='#FFF' stroke-width='2.5'/>" +
+                $"<text x='{sx}' y='{sy - rad - 6}' text-anchor='middle' fill='#032D60' font-size='10.5' font-weight='800'>{Esc(sAcc)}</text>" +
+                $"<text x='{sx}' y='269.5' text-anchor='middle' fill='#FFF' font-size='8.5' font-weight='800'>{Esc(FmtUsd(it.Deal.Amount))}</text>" +
+                $"<text x='{sx}' y='{sy + rad + 13}' text-anchor='middle' fill='{col}' font-size='9.5' font-weight='800'>{Esc(agePill)}</text>");
+        }
+        string churnSvg = $"<svg viewBox='0 0 668 334' width='100%' height='334'>{chSb}</svg>";
+
+        StringBuilder churnCards = new();
+        foreach (var (it, i) in churnItems.Take(4).Select((v, idx) => (v, idx)))
+        {
+            string pCss = it.Category == "OVERDUE SLIP" ? "background:#FDECEE;color:#BA0517;" : "background:#E6F2FF;color:#0176D3;";
+            string ageTxt = it.DaysOverdue > 0 ? $" ({it.DaysOverdue}d past)" : string.Empty;
+            churnCards.Append($"<div id='report-churn-{i}' style='display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-radius:10px;background:#F8FAFD;border:1px solid #E5ECF6;margin-bottom:6px;'><div style='min-width:0;'><div style='font-size:13px;font-weight:800;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{Esc(it.Deal.Name)}</div><div style='font-size:11px;color:#526071;'>{Esc(it.Deal.Account)} · {Esc(it.Deal.CloseDate)}{Esc(ageTxt)}</div></div><div style='text-align:right;'><div style='font-size:14.5px;font-weight:800;color:#032D60;'>{Esc(FmtUsd(it.Deal.Amount))}</div><span style='padding:2px 7px;border-radius:999px;font-size:9px;font-weight:800;{pCss}'>{Esc(it.Category)}</span></div></div>");
+        }
+
+        string growthRows =
+            $"<div style='display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #EDF2F8;font-size:13px;font-weight:800;color:#032D60;'><span>New Logo &amp; Strategic Acquisition</span><span>{Esc(FmtUsd(newLogoUsd))}</span></div>" +
+            $"<div style='display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #EDF2F8;font-size:13px;font-weight:800;color:#0176D3;'><span>Installed-Base Upgrades ({installedBaseCnt})</span><span>{Esc(FmtUsd(installedBaseUsd))}</span></div>" +
+            $"<div style='display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #EDF2F8;font-size:13px;font-weight:800;color:#2E844A;'><span>Forward H1 Expansion Surge</span><span>{Esc(FmtUsd(forwardWaveUsd))}</span></div>";
+
         StringBuilder dealCards = new();
         foreach (var (d, i) in deals.Take(4).Select((v, idx) => (v, idx)))
         {
@@ -566,8 +835,8 @@ internal static class CopilotforceReportRenderer
             "* { box-sizing:border-box; } html,body { margin:0;width:1280px;height:720px;overflow:hidden;background:#F3F6FB;color:#032D60;font-family:'Segoe UI',sans-serif;font-variant-numeric:tabular-nums; }" +
             ".cf-shell { width:1280px;height:720px;display:flex;flex-direction:column;padding:18px 26px 20px;gap:14px; }" +
             ".cf-top { background:#FFF;border:1px solid #DCE5F2;border-radius:16px;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;gap:14px;box-shadow:0 2px 10px rgba(3,45,96,0.05); }" +
-            ".cf-tabs { display:flex;gap:5px;background:#EEF3FA;padding:4px;border-radius:999px;flex-shrink:0; }" +
-            ".cf-tab { border:0;background:transparent;color:#334E68;font:700 12px/1 'Segoe UI',sans-serif;padding:8px 12px;border-radius:999px;white-space:nowrap;cursor:pointer; }" +
+            ".cf-tabs { display:flex;gap:3px;background:#EEF3FA;padding:4px;border-radius:999px;flex-shrink:0; }" +
+            ".cf-tab { border:0;background:transparent;color:#334E68;font:700 11px/1 'Segoe UI',sans-serif;padding:7px 9.5px;border-radius:999px;white-space:nowrap;cursor:pointer; }" +
             ".cf-tab[data-active='true'] { background:#032D60;color:#FFF; }" +
             ".cf-view { display:none;flex:1;min-height:0;flex-direction:column;gap:12px; } .cf-view[data-active='true'] { display:flex; }" +
             ".cf-card { background:#FFF;border:1px solid #DCE5F2;border-radius:16px;padding:14px 18px;box-shadow:0 2px 10px rgba(3,45,96,0.04); }" +
@@ -575,24 +844,48 @@ internal static class CopilotforceReportRenderer
             "</style></head><body><div id='aria-stage-wrap' class='cf-shell'>" +
             "<header class='cf-top'><div style='min-width:0;'><div style='display:flex;align-items:center;gap:8px;margin-bottom:4px;'><span style='font-size:11px;font-weight:800;letter-spacing:0.1em;color:#0176D3;'>COPILOTFORCE · SALESFORCE HEADLESS 360 × WORK IQ</span>" +
             $"<span style='padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:800;background:#E6F2FF;color:#0176D3;'>{Esc(statusBadge)}</span></div>" +
-            $"<h1 style='margin:0;font-size:20.5px;font-weight:800;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{Esc(headline)}</h1>" +
+            $"<h1 style='margin:0;font-size:20px;font-weight:800;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{Esc(headline)}</h1>" +
             $"<div style='font-size:12px;color:#526071;font-weight:600;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{Esc(subtitle)}</div></div>" +
             "<nav class='cf-tabs'>" +
             $"<button id='report-tab-forecast-waterfall' class='cf-tab' data-target='forecast-waterfall' data-active='{ActiveAttr("forecast-waterfall")}'>01 Forecast</button>" +
             $"<button id='report-tab-pipeline-velocity' class='cf-tab' data-target='pipeline-velocity' data-active='{ActiveAttr("pipeline-velocity")}'>02 Pipeline</button>" +
-            $"<button id='report-tab-stakeholder-map' class='cf-tab' data-target='stakeholder-map' data-active='{ActiveAttr("stakeholder-map")}'>03 Stakeholders</button>" +
-            $"<button id='report-tab-close-plan' class='cf-tab' data-target='close-plan' data-active='{ActiveAttr("close-plan")}'>04 Close Plan</button>" +
+            $"<button id='report-tab-opportunities-desk' class='cf-tab' data-target='opportunities-desk' data-active='{ActiveAttr("opportunities-desk")}'>03 Deals</button>" +
+            $"<button id='report-tab-sales-growth' class='cf-tab' data-target='sales-growth' data-active='{ActiveAttr("sales-growth")}'>04 Growth</button>" +
+            $"<button id='report-tab-churn-retention' class='cf-tab' data-target='churn-retention' data-active='{ActiveAttr("churn-retention")}'>05 Churn</button>" +
+            $"<button id='report-tab-stakeholder-map' class='cf-tab' data-target='stakeholder-map' data-active='{ActiveAttr("stakeholder-map")}'>06 Buyers</button>" +
+            $"<button id='report-tab-close-plan' class='cf-tab' data-target='close-plan' data-active='{ActiveAttr("close-plan")}'>07 Close Plan</button>" +
             "</nav></header>" +
-            $"<section id='view-forecast-waterfall' class='cf-view' data-active='{ActiveAttr("forecast-waterfall")}'><div class='cf-card' style='padding:10px 16px;'><div style='display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;color:#0176D3;'><span>QUOTA ATTAINMENT METER · COMMIT &amp; WEIGHTED COVERAGE</span><span style='color:#032D60;'>Won QTD {Esc(FmtUsd(wonQtdUsd))} ({wonQtdCnt}) · Win Rate {winRatePct}%</span></div>{bulletSvg}</div>" +
+            $"<section id='view-forecast-waterfall' class='cf-view' data-active='{ActiveAttr("forecast-waterfall")}'><div class='cf-card' style='padding:10px 16px;'><div style='display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;color:#0176D3;'><span>QUOTA ATTAINMENT METER · COMMIT &amp; WEIGHTED COVERAGE</span><span style='color:#032D60;'>{Esc(effectiveConvLbl)}</span></div>{bulletSvg}</div>" +
             $"<div style='display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;'><div id='viz-waterfall' class='cf-card'><div style='font-size:12px;font-weight:800;color:#032D60;margin-bottom:4px;'>FORECAST BRIDGE WATERFALL · QTD WON TO NET LANDING</div>{waterfallSvg}</div>" +
             $"<div style='display:flex;flex-direction:column;gap:12px;'><div class='cf-card' style='flex:1;'><div style='font-size:12px;font-weight:800;color:#032D60;margin-bottom:8px;'>PRIORITY SWING OPPORTUNITIES ({oppCount})</div>{dealCards}</div><div id='callout-primary' class='cf-callout'>{Esc(calloutText)}</div></div></div></section>" +
             $"<section id='view-pipeline-velocity' class='cf-view' data-active='{ActiveAttr("pipeline-velocity")}'><div style='display:grid;grid-template-columns:repeat(4,1fr);gap:12px;'>" +
             $"<div class='cf-card'><div style='font-size:11px;font-weight:800;color:#64748B;'>OPEN PIPELINE</div><div style='font-size:32px;font-weight:800;'>{Esc(FmtUsd(totalPipe))}</div></div>" +
             $"<div class='cf-card'><div style='font-size:11px;font-weight:800;color:#64748B;'>WEIGHTED BOOK</div><div style='font-size:32px;font-weight:800;color:#0176D3;'>{Esc(FmtUsd(weightedPipe))}</div></div>" +
             $"<div class='cf-card'><div style='font-size:11px;font-weight:800;color:#64748B;'>AVG DEAL SIZE</div><div style='font-size:32px;font-weight:800;'>{Esc(FmtUsd(avgDealSize))}</div></div>" +
-            $"<div class='cf-card'><div style='font-size:11px;font-weight:800;color:#64748B;'>WIN RATE</div><div style='font-size:32px;font-weight:800;color:#2E844A;'>{winRatePct}%</div></div></div>" +
+            $"<div class='cf-card'><div style='font-size:11px;font-weight:800;color:#64748B;'>{(winRatePct > 0 ? "WIN RATE" : "WEIGHTED YIELD")}</div><div style='font-size:32px;font-weight:800;color:#2E844A;'>{effectiveConvPct}%</div></div></div>" +
             $"<div style='display:grid;grid-template-columns:1.38fr 1fr;gap:14px;flex:1;min-height:0;'><div id='viz-funnel' class='cf-card'><div style='font-size:12px;font-weight:800;margin-bottom:4px;'>STAGE CONVERSION &amp; WEIGHTED FUNNEL</div>{funnelSvg}</div>" +
             $"<div id='viz-donut' class='cf-card'><div style='font-size:12px;font-weight:800;margin-bottom:4px;'>PORTFOLIO MATURITY MIX &amp; REP BOOK</div>{donutSvg}<div style='border-top:1px solid #E6ECF5;padding-top:6px;'>{repRows}</div></div></div></section>" +
+            $"<section id='view-opportunities-desk' class='cf-view' data-active='{ActiveAttr("opportunities-desk")}'><div style='display:grid;grid-template-columns:repeat(4,1fr);gap:12px;'>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>OPEN OPPORTUNITIES</div><div style='font-size:30px;font-weight:800;'>{oppCount} Deals</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>HIGH-PROB (≥75%)</div><div style='font-size:30px;font-weight:800;color:#2E844A;'>{Esc(FmtUsd(highProbUsd))}</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>MEGA-DEALS (≥$1M)</div><div style='font-size:30px;font-weight:800;color:#0176D3;'>{megaDeals.Count} Deals</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>AVG DEAL</div><div style='font-size:30px;font-weight:800;'>{Esc(FmtUsd(avgDealSize))}</div></div></div>" +
+            $"<div style='display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;'><div id='viz-opportunities' class='cf-card'><div style='font-size:12px;font-weight:800;margin-bottom:4px;'>RANKED TOP OPPORTUNITIES · DEAL SIZE × PROBABILITY</div>{oppLollipopSvg}</div>" +
+            $"<div style='display:flex;flex-direction:column;gap:12px;'><div class='cf-card' style='flex:1;'><div style='font-size:12px;font-weight:800;margin-bottom:8px;'>COMMERCIAL GATES &amp; SWING ROSTER</div>{dealCards}</div><div class='cf-callout'>{Esc(calloutText)}</div></div></div></section>" +
+            $"<section id='view-sales-growth' class='cf-view' data-active='{ActiveAttr("sales-growth")}'><div style='display:grid;grid-template-columns:repeat(4,1fr);gap:12px;'>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>FORWARD GROWTH WAVE</div><div style='font-size:30px;font-weight:800;'>{Esc(FmtUsd(forwardWaveUsd > 0 ? forwardWaveUsd : totalPipe))}</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>NEW LOGO ACQUISITION</div><div style='font-size:30px;font-weight:800;color:#0176D3;'>{Esc(FmtUsd(newLogoUsd))}</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>INSTALLED-BASE UPSELL</div><div style='font-size:30px;font-weight:800;color:#2E844A;'>{Esc(FmtUsd(installedBaseUsd))}</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>ACTIVE ACCOUNTS</div><div style='font-size:30px;font-weight:800;'>{activeAccounts}</div></div></div>" +
+            $"<div style='display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;'><div id='viz-growth' class='cf-card'><div style='font-size:12px;font-weight:800;margin-bottom:4px;'>COHORT CLOSE WAVES &amp; CUMULATIVE GROWTH TRAJECTORY</div>{growthSvg}</div>" +
+            $"<div style='display:flex;flex-direction:column;gap:12px;'><div class='cf-card' style='flex:1;'><div style='font-size:12px;font-weight:800;margin-bottom:8px;'>GROWTH DRIVERS BY MOTION</div>{growthRows}</div><div class='cf-callout'>{Esc(calloutText)}</div></div></div></section>" +
+            $"<section id='view-churn-retention' class='cf-view' data-active='{ActiveAttr("churn-retention")}'><div style='display:grid;grid-template-columns:repeat(4,1fr);gap:12px;'>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>OVERDUE / SLIPPED RISK</div><div style='font-size:30px;font-weight:800;color:#BA0517;'>{Esc(FmtUsd(overdueUsd))}</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>INSTALLED-BASE RENEWALS</div><div style='font-size:30px;font-weight:800;color:#0176D3;'>{Esc(FmtUsd(installedBaseUsd))}</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>ON-SCHEDULE HEALTH</div><div style='font-size:30px;font-weight:800;color:#2E844A;'>{retentionHealthPct}%</div></div>" +
+            $"<div class='cf-card'><div style='font-size:10.5px;font-weight:800;color:#64748B;'>ACCOUNTS MONITORED</div><div style='font-size:30px;font-weight:800;'>{activeAccounts}</div></div></div>" +
+            $"<div style='display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;'><div id='viz-churn' class='cf-card'><div style='font-size:12px;font-weight:800;margin-bottom:4px;'>CHURN, SLIPPAGE &amp; RETENTION EXPOSURE RADAR</div>{churnSvg}</div>" +
+            $"<div style='display:flex;flex-direction:column;gap:12px;'><div class='cf-card' style='flex:1;'><div style='font-size:12px;font-weight:800;margin-bottom:8px;'>PRIORITY CHURN &amp; SLIPPAGE WATCHLIST ({overdueCnt} Overdue)</div>{churnCards}</div><div class='cf-callout'>{Esc(calloutText)}</div></div></div></section>" +
             $"<section id='view-stakeholder-map' class='cf-view' data-active='{ActiveAttr("stakeholder-map")}'><div style='display:grid;grid-template-columns:1.32fr 1fr;gap:14px;flex:1;min-height:0;'><div id='viz-heatmap' class='cf-card'><div style='font-size:12px;font-weight:800;margin-bottom:4px;'>BUYING COMMITTEE POWER × SUPPORT MATRIX ({Esc(accName)})</div>{heatmapSvg}</div>" +
             $"<div style='display:flex;flex-direction:column;gap:12px;'><div id='sf-contacts-panel' class='cf-card' style='flex:1;'><div style='font-size:12px;font-weight:800;margin-bottom:8px;'>STAKEHOLDER COVERAGE ROSTER ({stakeholders.Count})</div>{stakeCards}</div><div class='cf-callout'>{Esc(calloutText)}</div></div></div></section>" +
             $"<section id='view-close-plan' class='cf-view' data-active='{ActiveAttr("close-plan")}'><div style='display:grid;grid-template-columns:1.38fr 1fr;gap:14px;flex:1;min-height:0;'><div id='viz-closeplan' class='cf-card'><div style='font-size:12px;font-weight:800;margin-bottom:4px;'>DATED PATH-TO-SIGNATURE SWIMLANE</div>{closeSwimSvg}</div>" +
@@ -611,6 +904,12 @@ internal static class CopilotforceReportRenderer
             netLanding,
             quotaUsd,
             attainmentPct,
+            overdueUsd,
+            overdueCnt,
+            installedBaseUsd,
+            installedBaseCnt,
+            forwardWaveUsd,
+            activeAccounts,
             oppCount,
             stakeholders.Count,
             accName,

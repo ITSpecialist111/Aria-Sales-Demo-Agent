@@ -16,7 +16,14 @@ const server = createServer((request, response) => {
         let file = path
         try { if (!(await stat(path)).isFile()) file = resolve(root, 'index.html') }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') file = resolve(root, 'index.html'); else throw error }
-        const types: Record<string, string> = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }
+        const types: Record<string, string> = {
+          '.html': 'text/html',
+          '.js': 'application/javascript',
+          '.css': 'text/css',
+          '.svg': 'image/svg+xml',
+          '.png': 'image/png',
+          '.jpg': 'image/jpeg',
+        }
         response.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream')
         response.setHeader('X-Content-Type-Options', 'nosniff')
         response.setHeader('Referrer-Policy', 'no-referrer')

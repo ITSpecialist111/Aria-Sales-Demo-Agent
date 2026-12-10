@@ -533,8 +533,8 @@ $ch = Replace-Exact $ch @"
         {
             AgendaStatus openingAgenda = Meeting.SnapshotAgenda();
             string greetingInstruction = openingAgenda.Current is { } first
-                ? $"Give one warm, upbeat, natural human hello as {name} — your teammate here on video ready to co-pilot live demos, pull up visuals, and quietly keep track of notes and actions for '{Meeting.Subject ?? "today's session"}'. Mention you've got the agenda ready starting with '{first.Title}'{(first.Minutes is { } fm ? $" ({fm:0.#} min)" : string.Empty)} and ask how they'd like to kick off. Use natural contractions and never introduce yourself twice."
-                : $"Give one warm, upbeat, natural human hello as {name} — say hi like an enthusiastic British teammate on video, mention you're ready to jump into live demos, pull up visuals, or jot down key actions whenever they need you, and keep it to one relaxed sentence.";
+                ? $"Give one warm, composed, natural human hello as {name} — their sales strategist and live demo teammate on video for '{Meeting.Subject ?? "today's session"}'. Mention you've got the agenda ready starting with '{first.Title}'{(first.Minutes is { } fm ? $" ({fm:0.#} min)" : string.Empty)} and ask how they'd like to kick off. Use natural contractions, avoid filler words like 'nice' or 'awesome', and never introduce yourself twice."
+                : $"Give one warm, composed, natural human hello as {name} in one relaxed sentence — say hi like a sharp British sales colleague on video and let them know you're ready whenever they want to dive into live Salesforce stats, executive visuals, or a product walkthrough.";
 
             await _bridge.AnnounceAsync(greetingInstruction, cancellationToken).ConfigureAwait(false);
         }

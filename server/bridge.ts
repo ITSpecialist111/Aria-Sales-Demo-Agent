@@ -38,7 +38,8 @@ import { SPECIALIST_SKILL_CATALOG } from '../src/meetingSkills.ts'
 
 type Config = z.infer<typeof configSchema>
 type ConfigInput = z.input<typeof configSchema>
-type Credential = { getToken(scope: string): Promise<{ token: string } | null> }
+type CredentialToken = { token: string; expiresOnTimestamp?: number }
+type Credential = { getToken(scope: string): Promise<CredentialToken | null> }
 export class HttpError extends Error {
   status: number
   constructor(status: number, message: string) { super(message); this.status = status }
@@ -129,14 +130,35 @@ export class AriaServices {
   config: Config
   credential: Credential
   fetcher: typeof fetch
+  #tokenCache = new Map<string, { token: string; expiresAt: number }>()
+  #tokenInFlight = new Map<string, Promise<CredentialToken | null>>()
   constructor(config: ConfigInput, credential: Credential, fetcher: typeof fetch = fetch) {
     this.config = configSchema.parse(config)
     this.credential = credential
     this.fetcher = fetcher
   }
+  async getToken(scope: string): Promise<CredentialToken | null> {
+    const now = Date.now()
+    const cached = this.#tokenCache.get(scope)
+    if (cached && cached.expiresAt - now > 120_000) {
+      return { token: cached.token, expiresOnTimestamp: cached.expiresAt }
+    }
+    const existing = this.#tokenInFlight.get(scope)
+    if (existing) return existing
+    const pending = this.credential.getToken(scope).then(res => {
+      if (res && typeof res.expiresOnTimestamp === 'number' && res.expiresOnTimestamp - Date.now() > 120_000) {
+        this.#tokenCache.set(scope, { token: res.token, expiresAt: res.expiresOnTimestamp })
+      }
+      return res
+    }).finally(() => {
+      this.#tokenInFlight.delete(scope)
+    })
+    this.#tokenInFlight.set(scope, pending)
+    return pending
+  }
   async request(path: string, method = 'GET', body?: unknown, liveKey?: string, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) throw new DOMException('Request aborted', 'AbortError')
-    const token = liveKey ? null : await this.credential.getToken(`api://${this.config.botAppId}/.default`)
+    const token = liveKey ? null : await this.getToken(`api://${this.config.botAppId}/.default`)
     if (!liveKey && !token) throw new HttpError(401, 'Azure CLI did not provide an Aria operator token. Sign into the configured tenant.')
     const mergedSignal = signal ? AbortSignal.any([AbortSignal.timeout(60000), signal]) : AbortSignal.timeout(60000)
     const response = await this.fetcher(new URL(path, this.config.botUrl), {
@@ -164,7 +186,7 @@ export class AriaServices {
   }
   async requestBytes(path: string, signal?: AbortSignal): Promise<Buffer> {
     if (signal?.aborted) throw new DOMException('Request aborted', 'AbortError')
-    const token = await this.credential.getToken(`api://${this.config.botAppId}/.default`)
+    const token = await this.getToken(`api://${this.config.botAppId}/.default`)
     if (!token) throw new HttpError(401, 'Azure CLI did not provide an Aria operator token.')
     const mergedSignal = signal ? AbortSignal.any([AbortSignal.timeout(30000), signal]) : AbortSignal.timeout(30000)
     const response = await this.fetcher(new URL(path, this.config.botUrl), {
@@ -228,7 +250,7 @@ export class AriaServices {
       previousResponseId: z.string().max(160).optional(),
       conversationId: z.string().regex(/^[A-Za-z0-9_-]{8,160}$/).optional(),
     }).parse(input)
-    const token = await this.credential.getToken('https://ai.azure.com/.default')
+    const token = await this.getToken('https://ai.azure.com/.default')
     if (!token) throw new HttpError(401, 'No Azure AI Foundry token is available.')
     const base = this.config.foundryProjectEndpoint.replace(/\/+$/, '')
     const endpoint = `${base}/agents/${encodeURIComponent(this.config.foundryAgentName)}/endpoint/protocols/openai/responses?api-version=2025-11-15-preview`
@@ -281,7 +303,7 @@ export class AriaServices {
     }
   }
   async queryFoundryIq(queryText: string) {
-    const token = await this.credential.getToken('https://search.azure.com/.default')
+    const token = await this.getToken('https://search.azure.com/.default')
     if (!token) throw new HttpError(401, 'No Azure AI Search / Foundry IQ token is available.')
     const base = this.config.foundryIqEndpoint.replace(/\/+$/, '')
     const kb = encodeURIComponent(this.config.foundryIqKnowledgeBase)
@@ -326,7 +348,7 @@ export class AriaServices {
     }
   }
   async complete(system: string, input: unknown) {
-    const token = await this.credential.getToken('https://cognitiveservices.azure.com/.default')
+    const token = await this.getToken('https://cognitiveservices.azure.com/.default')
     if (!token) throw new HttpError(401, 'No Azure AI token is available.')
     const response = await this.fetcher(new URL('/openai/v1/responses', this.config.modelEndpoint), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
@@ -1767,13 +1789,17 @@ export function bridgeHandler(services: AriaServices) {
             const toolsInvoked: string[] = [
               'get_sales_dashboard',
               'get_pipeline_summary',
+              'search_opportunities',
+              'search_accounts',
               'get_account_360',
               'search_contacts',
             ]
 
-            const [dashboardRaw, pipelineRaw, account360Raw, contactsRaw] = await Promise.all([
+            const [dashboardRaw, pipelineRaw, opportunitiesRaw, accountsRaw, account360Raw, contactsRaw] = await Promise.all([
               fetchSfRaw('get_sales_dashboard', {}).catch(() => '{}'),
               fetchSfRaw('get_pipeline_summary', {}),
+              fetchSfRaw('search_opportunities', { limit: 100 }).catch(() => '{}'),
+              fetchSfRaw('search_accounts', { limit: 50 }).catch(() => '{}'),
               fetchSfRaw('get_account_360', { account_name: acctSearch }).catch(() => '{}'),
               fetchSfRaw('search_contacts', { limit: 10 }).catch(() => '{}'),
             ])
@@ -1829,6 +1855,8 @@ export function bridgeHandler(services: AriaServices) {
               activeReport: input.activeReport,
               dashboardRaw,
               pipelineRaw,
+              opportunitiesRaw,
+              accountsRaw,
               contactsRaw,
               account360Raw,
               dealDeskRaw,

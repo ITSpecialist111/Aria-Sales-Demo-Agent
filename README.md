@@ -38,17 +38,27 @@ Builds upon [Aria Realtime Teams Facilitator](https://github.com/ITSpecialist111
 
 ### Dynamic Copilotforce Big-Screen Executive Sales Reports (`1280×720` SLDS 2 Cosmos SVG)
 
-Modeled on official **Copilotforce** Native Mosaic skills (`forecast-narrative`, `team-pipeline`, `stakeholder-map`, `close-plan`, and `deal-review`) paired with **Salesforce SLDS 2 ("Cosmos")** + **Microsoft Work IQ** design tokens. Aria builds, switches tabs, and telestrates all 4 vector report views live by voice on Microsoft Teams (`build_dynamic_sales_report`) or exports an executive `.docx` + `.html` + `.md` package from Studio:
+Modeled on official **Copilotforce** Native Mosaic skills (`forecast-narrative`, `team-pipeline`, `deal-signals`, `expansion-whitespace`, `renewal-radar`, `stakeholder-map`, `close-plan`, and `deal-review`) paired with **Salesforce SLDS 2 ("Cosmos")** + **Microsoft Work IQ** design tokens. Aria builds, switches tabs, queries ad-hoc records (`query_live_salesforce_crm`), and telestrates all **7 vector report views** live by voice on Microsoft Teams (`build_dynamic_sales_report`) or exports an executive `.docx` + `.html` + `.md` package from Studio:
 
 | 01 · Forecast Bridge Waterfall & Quota Meter | 02 · Dual-Layer Stage Funnel & Maturity Donut |
 | :---: | :---: |
 | ![Copilotforce Forecast Waterfall](./docs/screenshots/09-aria-copilotforce-forecast-waterfall.png) | ![Copilotforce Pipeline Funnel and Mix](./docs/screenshots/10-aria-copilotforce-pipeline-funnel.png) |
 | **`forecast-narrative`:** Quota Attainment Bullet Meter + 6-step Running-Total Waterfall Bridge (`Won QTD` -> `Commit` -> `Proposal` -> `Gate Risk` -> `Net Landing`) with direct currency labels. | **`team-pipeline`:** Dual-encoding Horizontal Stage Funnel (Total Book vs. Weighted Core), trigonometric Weighted Maturity Donut, and Rep/Owner Leaderboard. |
 
-| 03 · Buying Committee Power × Stance Heatmap | 04 · Mutual Close Plan Swimlane & MEDDICC |
+| 03 · Ranked Opportunities & Deal Desk Inspector | 04 · Sales Growth Trajectory & Close Waves |
 | :---: | :---: |
-| ![Copilotforce Stakeholder Heatmap](./docs/screenshots/11-aria-copilotforce-stakeholder-heatmap.png) | ![Copilotforce Close Plan and MEDDICC](./docs/screenshots/12-aria-copilotforce-close-plan-meddicc.png) |
-| **`stakeholder-map`:** 3×3 Diverging Power × Support Matrix highlighting mobilized C-Suite sponsors (`CIO+CISO`), missing-email hygiene risks (`CFO`), and unthreaded `BUYER GAP` cells. | **`close-plan` & `deal-review`:** 5-Gate Dated Path-to-Signature Swimlane (`US` / `CUSTOMER` / `JOINT` + Crimson Deal Desk blockers) and 6-pillar MEDDICC Scorecard. |
+| ![Copilotforce Ranked Opportunities](./docs/screenshots/13-aria-copilotforce-opportunities-desk.png) | ![Copilotforce Sales Growth Trajectory](./docs/screenshots/14-aria-copilotforce-sales-growth.png) |
+| **`deal-signals`:** Ranked Opportunity Size × Close-Probability Lollipop Matrix (`80%` Emerald, `60–74%` Cloud Blue, `<60%` Amber), Mega-Deal concentration, and Deal Desk gates. | **`expansion-whitespace`:** Chronological Cohort Gross/Weighted Columns + Cubic-Bezier Cumulative Growth Trajectory Curve + New Logo vs. Installed-Base Expansion split. |
+
+| 05 · Customer Churn, Overdue Slippage & Retention Radar | 06 · Buying Committee Power × Stance Heatmap |
+| :---: | :---: |
+| ![Copilotforce Churn and Retention Radar](./docs/screenshots/15-aria-copilotforce-churn-retention.png) | ![Copilotforce Stakeholder Heatmap](./docs/screenshots/11-aria-copilotforce-stakeholder-heatmap.png) |
+| **`renewal-radar` & `customer-health`:** Contrasts On-Schedule Protected Book against Overdue Close-Date Slippage and Installed-Base Renewals, with an ordered Severity Timeline (`+days past`). | **`stakeholder-map`:** 3×3 Diverging Power × Support Matrix highlighting mobilized C-Suite sponsors (`CIO+CISO`), missing-email hygiene risks (`CFO`), and unthreaded `BUYER GAP` cells. |
+
+| 07 · Mutual Close Plan Swimlane & MEDDICC Scorecard |
+| :---: |
+| ![Copilotforce Close Plan and MEDDICC](./docs/screenshots/12-aria-copilotforce-close-plan-meddicc.png) |
+| **`close-plan` & `deal-review`:** 5-Gate Dated Path-to-Signature Swimlane (`US` / `CUSTOMER` / `JOINT` + Crimson Deal Desk blockers) and 6-pillar MEDDICC Scorecard. |
 
 > Every image in [`./docs/screenshots/`](./docs/screenshots/) and [`./public/aria-avatar-poster.png`](./public/aria-avatar-poster.md) includes a paired `.md` companion document.
 

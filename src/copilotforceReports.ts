@@ -15,6 +15,9 @@ const esc = (raw: unknown): string =>
 export const copilotforceReportTypeSchema = z.enum([
   'forecast-waterfall',
   'pipeline-velocity',
+  'opportunities-desk',
+  'sales-growth',
+  'churn-retention',
   'stakeholder-map',
   'close-plan',
 ])
@@ -35,7 +38,7 @@ export const COPILOTFORCE_REPORT_PRESETS: readonly CopilotforceReportPreset[] = 
     shortTab: '01 Forecast',
     label: 'Forecast & Quota Waterfall',
     officialSkill: 'forecast-narrative',
-    headlinePrompt: 'Aria, build our executive Q4 forecast bridge and quota attainment waterfall from live Salesforce.',
+    headlinePrompt: 'Aria, walk me through our forecast bridge and quota attainment against target.',
     spotlightSelector: '#viz-waterfall',
   },
   {
@@ -43,23 +46,47 @@ export const COPILOTFORCE_REPORT_PRESETS: readonly CopilotforceReportPreset[] = 
     shortTab: '02 Pipeline',
     label: 'Stage Funnel & Rep Book',
     officialSkill: 'team-pipeline',
-    headlinePrompt: 'Aria, show the big-screen pipeline stage funnel, weighted mix donut, and rep leaderboard.',
+    headlinePrompt: 'Aria, show me the full pipeline stage conversion funnel, weighted mix, and rep book.',
     spotlightSelector: '#viz-funnel',
   },
   {
+    id: 'opportunities-desk',
+    shortTab: '03 Deals',
+    label: 'Opportunities & Deal Desk',
+    officialSkill: 'deal-signals',
+    headlinePrompt: 'Aria, pull up our top open opportunities, mega-deal concentration, and Deal Desk gates.',
+    spotlightSelector: '#viz-opportunities',
+  },
+  {
+    id: 'sales-growth',
+    shortTab: '04 Growth',
+    label: 'Sales Growth & Close Waves',
+    officialSkill: 'expansion-whitespace',
+    headlinePrompt: 'Aria, how is our sales growth trajectory trending across upcoming quarters and expansion motions?',
+    spotlightSelector: '#viz-growth',
+  },
+  {
+    id: 'churn-retention',
+    shortTab: '05 Churn',
+    label: 'Customer Churn & Retention Radar',
+    officialSkill: 'renewal-radar',
+    headlinePrompt: 'Aria, show me our customer churn exposure, overdue slipped deals, and installed-base renewals.',
+    spotlightSelector: '#viz-churn',
+  },
+  {
     id: 'stakeholder-map',
-    shortTab: '03 Stakeholders',
+    shortTab: '06 Buyers',
     label: 'Buying Committee Heatmap',
     officialSkill: 'stakeholder-map',
-    headlinePrompt: 'Aria, map the buying committee power and stance matrix for our spotlight account and flag unthreaded gaps.',
+    headlinePrompt: 'Aria, map the buying committee power and stance matrix for our spotlight account.',
     spotlightSelector: '#viz-heatmap',
   },
   {
     id: 'close-plan',
-    shortTab: '04 Close Plan',
-    label: 'Mutual Close Plan & Deal Health',
+    shortTab: '07 Close Plan',
+    label: 'Mutual Close Plan & MEDDICC',
     officialSkill: 'close-plan',
-    headlinePrompt: 'Aria, generate a dated mutual close plan swimlane and MEDDICC deal-health scorecard on screen.',
+    headlinePrompt: 'Aria, build a dated mutual close plan swimlane and MEDDICC deal-health scorecard.',
     spotlightSelector: '#viz-closeplan',
   },
 ] as const
@@ -104,6 +131,24 @@ export const repBookEntrySchema = z.object({
   dealCount: z.number().int(),
 })
 
+export const growthWavePointSchema = z.object({
+  period: z.string(),
+  grossUsd: z.number(),
+  weightedUsd: z.number(),
+  cumulativeWeightedUsd: z.number(),
+  dealCount: z.number().int(),
+})
+
+export const churnWatchItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  account: z.string(),
+  amountUsd: z.number(),
+  closeDate: z.string(),
+  daysOverdue: z.number().int(),
+  category: z.enum(['OVERDUE SLIP', 'RENEWAL / UPGRADE', 'GATE RISK']),
+})
+
 export const copilotforceReportResultSchema = z.object({
   ok: z.boolean(),
   activeReport: copilotforceReportTypeSchema,
@@ -123,6 +168,13 @@ export const copilotforceReportResultSchema = z.object({
   weightedPipelineUsd: z.number(),
   commitPipelineUsd: z.number(),
   atRiskPipelineUsd: z.number(),
+  overduePipelineUsd: z.number().default(0),
+  overdueDealCount: z.number().int().default(0),
+  installedBaseRenewalUsd: z.number().default(0),
+  installedBaseDealCount: z.number().int().default(0),
+  newLogoPipelineUsd: z.number().default(0),
+  retentionHealthPct: z.number().default(100),
+  activeAccountCount: z.number().int().default(0),
   riskAdjustedLandingUsd: z.number(),
   attainmentPct: z.number(),
   avgDealSizeUsd: z.number(),
@@ -132,6 +184,8 @@ export const copilotforceReportResultSchema = z.object({
   dealDeskStatus: z.string(),
   complianceSummary: z.string(),
   waterfallSteps: z.array(waterfallStepSchema),
+  growthWaves: z.array(growthWavePointSchema).default([]),
+  churnWatchlist: z.array(churnWatchItemSchema).default([]),
   stages: z.array(z.object({
     stage: z.string(),
     count: z.number().int(),
@@ -275,6 +329,8 @@ export function synthesizeCopilotforceReportPack(params: {
   activeReport: CopilotforceReportType
   dashboardRaw?: string
   pipelineRaw: string
+  opportunitiesRaw?: string
+  accountsRaw?: string
   contactsRaw: string
   account360Raw?: string
   dealDeskRaw?: string
@@ -282,16 +338,21 @@ export function synthesizeCopilotforceReportPack(params: {
   complianceRaw?: string
   timelineRaw?: string
   quotaTargetUsd?: number
+  referenceDateIso?: string
   explicitAccountScope?: boolean
   requestedAccountQuery?: string
 }): Omit<CopilotforceReportResult, 'ok' | 'toolsInvoked' | 'desktopApplied' | 'desktopShotDataUrl'> {
   const dashObj = safeParseJson(params.dashboardRaw)
   const pipeObj = safeParseJson(params.pipelineRaw)
+  const oppsSearchObj = safeParseJson(params.opportunitiesRaw)
+  const accountsSearchObj = safeParseJson(params.accountsRaw)
   const contactsObj = safeParseJson(params.contactsRaw)
   const accObj = safeParseJson(params.account360Raw)
   const ddObj = safeParseJson(params.dealDeskRaw)
   const compObj = safeParseJson(params.complianceRaw)
   const tlObj = safeParseJson(params.timelineRaw)
+  const refDateIso = (params.referenceDateIso ?? new Date().toISOString().slice(0, 10)).slice(0, 10)
+  const refMonthStart = `${refDateIso.slice(0, 7)}-01`
 
   // 1. Parse Stages & Opportunities
   const rawStages = Array.isArray(pipeObj.pipeline) ? pipeObj.pipeline : []
@@ -368,7 +429,50 @@ export function synthesizeCopilotforceReportPack(params: {
     }
   }
 
-  // Supplement owner attribution from top_deals when present
+  // Supplement owner attribution & full book from search_opportunities + top_deals when present
+  const dealTypeById = new Map<string, string>()
+  const searchedOpps = Array.isArray(oppsSearchObj.opportunities) ? oppsSearchObj.opportunities : []
+  for (const rawO of searchedOpps) {
+    if (typeof rawO !== 'object' || rawO === null) continue
+    const oRec = rawO as Record<string, unknown>
+    const oid = String(oRec.id ?? '')
+    const oType = String(oRec.type ?? '').trim()
+    if (oid && oType) dealTypeById.set(oid, oType)
+    if (!oid || seenDealIds.has(oid)) {
+      const existing = dealsPool.find(d => d.id === oid)
+      const ownerName = String(oRec.owner_name ?? oRec.owner ?? '').trim()
+      if (existing && ownerName && (existing.owner === 'Enterprise AE' || !existing.owner)) {
+        existing.owner = ownerName
+      }
+      continue
+    }
+    seenDealIds.add(oid)
+    const prob = Math.max(0, Math.min(100, Number(oRec.probability ?? 50) || 0))
+    const oAmt = Math.max(0, Number(oRec.amount ?? 0) || 0)
+    const closeDate = String(oRec.close_date ?? 'TBD')
+    const stageName = String(oRec.stage_name ?? oRec.stage ?? 'Open')
+    const owner = String(oRec.owner_name ?? oRec.owner ?? 'Enterprise AE')
+    const riskBadge: CopilotforceReportResult['topDeals'][number]['riskBadge'] =
+      prob >= 75
+        ? 'COMMIT'
+        : prob >= 50 && oAmt >= 1_500_000
+          ? 'AT RISK'
+          : prob >= 45
+            ? 'BEST CASE'
+            : 'EARLY'
+    dealsPool.push({
+      id: oid,
+      name: String(oRec.name ?? 'Enterprise Opportunity'),
+      account: String(oRec.account_name ?? oRec.account ?? 'Enterprise Account'),
+      owner,
+      amountUsd: oAmt,
+      stage: stageName,
+      probability: Math.round(prob),
+      closeDate,
+      riskBadge,
+    })
+  }
+
   const pipeTopDeals = Array.isArray(pipeObj.top_deals) ? pipeObj.top_deals : []
   for (const td of pipeTopDeals) {
     if (typeof td !== 'object' || td === null) continue
@@ -384,6 +488,119 @@ export function synthesizeCopilotforceReportPack(params: {
 
   dealsPool.sort((a, b) => b.amountUsd - a.amountUsd)
   const topDeals = dealsPool.slice(0, 8)
+
+  // Accounts & Industries summary
+  const rawAccountsList = Array.isArray(accountsSearchObj.accounts) ? accountsSearchObj.accounts : []
+  const activeAccountCount = Math.max(
+    rawAccountsList.length,
+    Number(accountsSearchObj.total ?? 0) || 0,
+    new Set(dealsPool.map(d => d.account)).size,
+  )
+  const industryCounts = new Map<string, number>()
+  const industryByAccount = new Map<string, string>()
+  for (const a of rawAccountsList) {
+    if (typeof a !== 'object' || a === null) continue
+    const aRec = a as Record<string, unknown>
+    const ind = String(aRec.industry ?? '').trim()
+    const aName = String(aRec.name ?? '').trim().toLowerCase()
+    if (ind) {
+      industryCounts.set(ind, (industryCounts.get(ind) ?? 0) + 1)
+      if (aName) industryByAccount.set(aName, ind)
+    }
+  }
+  const topIndustries = Array.from(industryCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+
+  // Churn, Overdue Slippage & Installed-Base Retention Analysis
+  const refMs = Date.parse(`${refDateIso}T00:00:00Z`) || Date.UTC(2026, 11, 10)
+  let overduePipelineUsd = 0
+  let overdueDealCount = 0
+  let installedBaseRenewalUsd = 0
+  let installedBaseDealCount = 0
+  let newLogoPipelineUsd = 0
+  const churnCandidates: CopilotforceReportResult['churnWatchlist'] = []
+
+  for (const d of dealsPool) {
+    const oType = (dealTypeById.get(d.id) ?? '').toLowerCase()
+    const isInstalledBase =
+      oType.includes('existing') ||
+      oType.includes('upgrade') ||
+      oType.includes('replacement') ||
+      oType.includes('renewal') ||
+      /renewal|refresh|upgrade|expansion/i.test(d.name)
+    if (isInstalledBase) {
+      installedBaseRenewalUsd += d.amountUsd
+      installedBaseDealCount += 1
+    } else {
+      newLogoPipelineUsd += d.amountUsd
+    }
+
+    const isIsoClose = /^\d{4}-\d{2}-\d{2}/.test(d.closeDate)
+    const closeMs = isIsoClose ? Date.parse(`${d.closeDate.slice(0, 10)}T00:00:00Z`) : NaN
+    const isOverdue = isIsoClose && d.closeDate.slice(0, 10) < refMonthStart && Number.isFinite(closeMs)
+    const daysOverdue = isOverdue ? Math.max(1, Math.round((refMs - closeMs) / 86_400_000)) : 0
+    if (isOverdue) {
+      overduePipelineUsd += d.amountUsd
+      overdueDealCount += 1
+      churnCandidates.push({
+        id: d.id,
+        name: d.name,
+        account: d.account,
+        amountUsd: d.amountUsd,
+        closeDate: d.closeDate,
+        daysOverdue,
+        category: 'OVERDUE SLIP',
+      })
+    } else if (isInstalledBase || d.riskBadge === 'AT RISK') {
+      churnCandidates.push({
+        id: d.id,
+        name: d.name,
+        account: d.account,
+        amountUsd: d.amountUsd,
+        closeDate: d.closeDate,
+        daysOverdue: 0,
+        category: isInstalledBase ? 'RENEWAL / UPGRADE' : 'GATE RISK',
+      })
+    }
+  }
+  churnCandidates.sort((a, b) => (b.daysOverdue > 0 ? 1_000_000_000 : 0) + b.amountUsd - ((a.daysOverdue > 0 ? 1_000_000_000 : 0) + a.amountUsd))
+  const churnWatchlist = churnCandidates.slice(0, 6)
+  const retentionHealthPct = totalPipelineUsd > 0
+    ? Math.max(0, Math.min(100, Math.round(((totalPipelineUsd - overduePipelineUsd) / totalPipelineUsd) * 100)))
+    : 100
+
+  // Chronological Sales Growth Waves (5 dynamic horizon cohorts)
+  const refYear = Number(refDateIso.slice(0, 4)) || 2026
+  const refMonth = Number(refDateIso.slice(5, 7)) || 12
+  const nextYear = refMonth === 12 ? refYear + 1 : refYear
+  const waveDefs = [
+    { key: 'carryover', label: 'Carryover', match: (ym: string) => ym < refDateIso.slice(0, 7) },
+    { key: 'cur', label: `${refDateIso.slice(0, 7)}`, match: (ym: string) => ym === refDateIso.slice(0, 7) },
+    { key: 'q1', label: `Q1 ${nextYear}`, match: (ym: string) => ym >= `${nextYear}-01` && ym <= `${nextYear}-03` },
+    { key: 'q2', label: `Q2 ${nextYear}`, match: (ym: string) => ym >= `${nextYear}-04` && ym <= `${nextYear}-06` },
+    { key: 'h2', label: `H2 ${nextYear}+`, match: (ym: string) => ym >= `${nextYear}-07` },
+  ]
+  const rawWaves = waveDefs.map(w => ({ period: w.label, grossUsd: 0, weightedUsd: 0, dealCount: 0, match: w.match }))
+  for (const d of dealsPool) {
+    const ym = /^\d{4}-\d{2}/.test(d.closeDate) ? d.closeDate.slice(0, 7) : refDateIso.slice(0, 7)
+    const slot = rawWaves.find(w => w.match(ym)) ?? rawWaves[1]!
+    slot.grossUsd += d.amountUsd
+    slot.weightedUsd += d.amountUsd * (d.probability / 100)
+    slot.dealCount += 1
+  }
+  let runningGrowthWeighted = 0
+  const growthWaves: CopilotforceReportResult['growthWaves'] = rawWaves.map(w => {
+    const wt = Math.round(w.weightedUsd)
+    runningGrowthWeighted += wt
+    return {
+      period: w.period,
+      grossUsd: Math.round(w.grossUsd),
+      weightedUsd: wt,
+      cumulativeWeightedUsd: runningGrowthWeighted,
+      dealCount: w.dealCount,
+    }
+  })
 
   // Rep / Owner Leaderboard from live deals
   const ownerMap = new Map<string, { openUsd: number; dealCount: number }>()
@@ -745,8 +962,26 @@ export function synthesizeCopilotforceReportPack(params: {
 
   // Executive Headlines, Status Pill & Callout by Active Report
   const quotaGapUsd = quotaTargetUsd - riskAdjustedLandingUsd
+  const weightedYieldPct = totalPipelineUsd > 0 ? Math.round((weightedPipelineUsd / totalPipelineUsd) * 100) : 0
+  const effectiveConversionPct = winRatePct > 0 ? winRatePct : weightedYieldPct
+  const effectiveConversionLabel = winRatePct > 0 ? `${winRatePct}% org win rate` : `${weightedYieldPct}% weighted yield`
+  const megaDeals = dealsPool.filter(d => d.amountUsd >= 1_000_000)
+  const megaDealsUsd = megaDeals.reduce((s, d) => s + d.amountUsd, 0)
+  const highProbDeals = dealsPool.filter(d => d.probability >= 75)
+  const highProbUsd = highProbDeals.reduce((s, d) => s + d.amountUsd, 0)
+  const forwardWaveUsd = growthWaves.slice(2).reduce((s, w) => s + w.grossUsd, 0)
+  const currentMonthGrossUsd = growthWaves[1]?.grossUsd ?? 0
+
   const statusTone: CopilotforceReportResult['statusTone'] =
-    attainmentPct >= 95 ? 'success' : attainmentPct >= 75 ? 'warning' : 'error'
+    params.activeReport === 'churn-retention'
+      ? (overdueDealCount > 0 ? 'error' : 'success')
+      : params.activeReport === 'sales-growth'
+        ? 'success'
+        : attainmentPct >= 95
+          ? 'success'
+          : attainmentPct >= 75
+            ? 'warning'
+            : 'error'
 
   const metaByReport: Record<CopilotforceReportType, {
     title: string
@@ -759,7 +994,7 @@ export function synthesizeCopilotforceReportPack(params: {
     'forecast-waterfall': {
       title: 'Copilotforce Executive Forecast & Quota Bridge',
       headline: `${fmtUsdShort(riskAdjustedLandingUsd)} Risk-Adjusted Landing vs ${fmtUsdShort(quotaTargetUsd)} Target`,
-      subtitle: `${fmtUsdShort(totalPipelineUsd)} open book across ${opportunityCount} deals · ${fmtUsdShort(closedWonQtdUsd)} Closed Won QTD · ${winRatePct}% org win rate`,
+      subtitle: `${fmtUsdShort(totalPipelineUsd)} open book across ${opportunityCount} deals · ${closedWonQtdUsd > 0 ? `${fmtUsdShort(closedWonQtdUsd)} Closed Won QTD · ` : ''}${effectiveConversionLabel}`,
       badge: `${attainmentPct}% TO QUOTA`,
       calloutTitle: quotaGapUsd > 0
         ? `Close ${fmtUsdShort(quotaGapUsd)} quota gap by clearing ${fmtUsdShort(unapprovedSlipRiskUsd)} in unapproved Deal Desk & slip risk`
@@ -771,12 +1006,50 @@ export function synthesizeCopilotforceReportPack(params: {
     'pipeline-velocity': {
       title: 'Copilotforce Stage Funnel, Mix & Rep Leaderboard',
       headline: `${fmtUsdShort(totalPipelineUsd)} Open Pipeline · ${fmtUsdShort(weightedPipelineUsd)} Weighted Book`,
-      subtitle: `${opportunityCount} active opportunities · ${fmtUsdShort(avgDealSizeUsd)} avg deal size · ${recentLeadCount} recent inbound leads queued`,
+      subtitle: `${opportunityCount} active opportunities · ${fmtUsdShort(avgDealSizeUsd)} avg deal size · ${recentLeadCount} inbound leads queued`,
       badge: `${stages.length} ACTIVE STAGES`,
-      calloutTitle: `Late-stage Commit + Proposal concentration drives ${totalPipelineUsd > 0 ? Math.round(((commitStageUsd + midStageUsd) / Math.max(1, weightedPipelineUsd)) * 100) : 0}% of weighted value`,
+      calloutTitle: `Late-stage Commit + Proposal concentration drives ${weightedPipelineUsd > 0 ? Math.round(((commitStageUsd + midStageUsd) / weightedPipelineUsd) * 100) : 0}% of weighted value`,
       calloutBody: repLeaderboard[0]
         ? `Top book carrier: ${repLeaderboard[0].owner} (${fmtUsdShort(repLeaderboard[0].openUsd)} across ${repLeaderboard[0].dealCount} deals). Inspect mid-stage conversion velocity.`
         : 'Advance Value Proposition deals into commercial Proposal quotes.',
+    },
+    'opportunities-desk': {
+      title: 'Copilotforce Open Opportunities & Deal Desk Inspector',
+      headline: `${opportunityCount} Open Opportunities · ${megaDeals.length} Mega-Deals (${fmtUsdShort(megaDealsUsd)})`,
+      subtitle: `${fmtUsdShort(highProbUsd)} high-probability (≥75%) across ${highProbDeals.length} deals · ${fmtUsdShort(avgDealSizeUsd)} avg deal · Deal Desk: ${dealDeskStatus}`,
+      badge: `${megaDeals.length} MEGA-DEALS`,
+      calloutTitle: leadDeal
+        ? `Flagship deal focus: ${leadDeal.name} (${fmtUsdShort(leadDeal.amountUsd)} · ${leadDeal.stage} · ${leadDeal.probability}% prob)`
+        : 'Prioritize late-stage Negotiation and Proposal opportunities for commercial sign-off',
+      calloutBody: `Top ${Math.min(7, topDeals.length)} opportunities represent ${totalPipelineUsd > 0 ? Math.round((topDeals.slice(0, 7).reduce((s, d) => s + d.amountUsd, 0) / totalPipelineUsd) * 100) : 0}% of total open value. Align Deal Desk margin approval before quarter-end.`,
+    },
+    'sales-growth': {
+      title: 'Copilotforce Sales Growth Trajectory & Expansion Waves',
+      headline: `${fmtUsdShort(forwardWaveUsd > 0 ? forwardWaveUsd : totalPipelineUsd)} Forward Growth Wave · ${fmtUsdShort(installedBaseRenewalUsd)} Expansion`,
+      subtitle: `${activeAccountCount} active accounts · ${fmtUsdShort(newLogoPipelineUsd)} new-logo acquisition · ${effectiveConversionLabel}`,
+      badge: forwardWaveUsd > currentMonthGrossUsd && currentMonthGrossUsd > 0
+        ? `${(forwardWaveUsd / currentMonthGrossUsd).toFixed(1)}× H1 SURGE`
+        : 'GROWTH TRAJECTORY',
+      calloutTitle: forwardWaveUsd > 0
+        ? `Forward close waves surge to ${fmtUsdShort(forwardWaveUsd)} alongside ${fmtUsdShort(installedBaseRenewalUsd)} in installed-base customer upgrades`
+        : `Cumulative weighted book reaches ${fmtUsdShort(weightedPipelineUsd)} across ${opportunityCount} active growth opportunities`,
+      calloutBody: topIndustries.length > 0
+        ? `Strongest sector footprint across ${topIndustries.map(([ind, cnt]) => `${ind} (${cnt})`).join(', ')}. Convert ${recentLeadCount} inbound leads to sustain top-of-funnel pace.`
+        : `Convert ${recentLeadCount} active inbound leads and expand multi-year Copilot+ PC attach across enterprise accounts.`,
+    },
+    'churn-retention': {
+      title: 'Copilotforce Customer Churn, Slippage & Retention Radar',
+      headline: overdueDealCount > 0
+        ? `${fmtUsdShort(overduePipelineUsd)} Overdue Slippage (${overdueDealCount} Deals) · ${retentionHealthPct}% Book On-Track`
+        : `${retentionHealthPct}% Retention Health · ${fmtUsdShort(installedBaseRenewalUsd)} Installed-Base Renewals`,
+      subtitle: `${installedBaseDealCount} existing-customer upgrade/replacement deals (${fmtUsdShort(installedBaseRenewalUsd)}) · ${activeAccountCount} enterprise accounts monitored`,
+      badge: overdueDealCount > 0 ? `${overdueDealCount} OVERDUE RISKS` : 'RETENTION HEALTHY',
+      calloutTitle: overdueDealCount > 0
+        ? `Immediate churn & slippage intervention: ${overdueDealCount} open deals (${fmtUsdShort(overduePipelineUsd)}) have slipped past CloseDate`
+        : `Zero overdue close-date slippage — protect ${fmtUsdShort(installedBaseRenewalUsd)} in installed-base renewals`,
+      calloutBody: churnWatchlist[0]
+        ? `Top retention priority: ${churnWatchlist[0].name} (${churnWatchlist[0].account} · ${fmtUsdShort(churnWatchlist[0].amountUsd)}${churnWatchlist[0].daysOverdue > 0 ? `, ${churnWatchlist[0].daysOverdue}d overdue` : ''}). Re-baseline close plan with executive sponsor.`
+        : 'Maintain bi-weekly executive health checks across all installed-base upgrade accounts.',
     },
     'stakeholder-map': {
       title: `Copilotforce Stakeholder Power × Stance — ${accountFocus}`,
@@ -1079,6 +1352,132 @@ export function synthesizeCopilotforceReportPack(params: {
   </svg>`
 
   // ============================================================================
+  // BESPOKE SVG 5: TOP OPPORTUNITIES PROBABILITY x DEAL-SIZE LOLLIPOP MATRIX
+  // ============================================================================
+  const oppMatrixItems = topDeals.slice(0, 6)
+  const maxOppVal = Math.max(1, ...oppMatrixItems.map(d => d.amountUsd))
+  const opportunitiesLollipopSvg = `<svg viewBox="0 0 668 334" width="100%" height="334" role="img" aria-label="Ranked opportunity size and probability lollipop chart">
+    ${oppMatrixItems.map((d, idx) => {
+      const oy = 12 + idx * 53
+      const trackStart = 236
+      const trackLen = 298
+      const barLen = Math.max(16, Math.round((d.amountUsd / maxOppVal) * trackLen))
+      const tipX = trackStart + barLen
+      const col = d.probability >= 75 ? '#2E844A' : d.probability >= 60 ? '#0176D3' : '#C86400'
+      const shortName = d.name.length > 29 ? `${d.name.slice(0, 28)}…` : d.name
+      const shortAcc = d.account.length > 22 ? `${d.account.slice(0, 21)}…` : d.account
+      return `
+        <rect x="4" y="${oy}" width="658" height="45" rx="9" fill="${idx % 2 === 0 ? '#F8FAFD' : '#FFFFFF'}" stroke="#E8EFF8"/>
+        <text x="14" y="${oy + 18}" fill="#032D60" font-size="12.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(shortName)}</text>
+        <text x="14" y="${oy + 34}" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(shortAcc)} · ${esc(d.closeDate)}</text>
+        <rect x="${trackStart}" y="${oy + 17}" width="${trackLen}" height="11" rx="5.5" fill="#E9F1FA"/>
+        <rect x="${trackStart}" y="${oy + 17}" width="${barLen}" height="11" rx="5.5" fill="${col}"/>
+        <circle cx="${tipX}" cy="${oy + 22.5}" r="14" fill="${col}" stroke="#FFFFFF" stroke-width="2"/>
+        <text x="${tipX}" y="${oy + 26.5}" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="800" font-family="Segoe UI, sans-serif">${d.probability}%</text>
+        <text x="650" y="${oy + 20}" text-anchor="end" fill="#032D60" font-size="14" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(d.amountUsd))}</text>
+        <text x="650" y="${oy + 35}" text-anchor="end" fill="${col}" font-size="10" font-weight="800" font-family="Segoe UI, sans-serif">${esc(d.stage.slice(0, 18))}</text>
+      `
+    }).join('')}
+  </svg>`
+
+  // ============================================================================
+  // BESPOKE SVG 6: SALES GROWTH TRAJECTORY (COHORT COLUMNS + CUMULATIVE CURVE)
+  // ============================================================================
+  const maxGrowthVal = Math.max(1, ...growthWaves.map(w => Math.max(w.grossUsd, w.cumulativeWeightedUsd))) * 1.15
+  const grTop = 30
+  const grBottom = 286
+  const grH = grBottom - grTop
+  const gyFor = (v: number) => Math.round(grBottom - (Math.max(0, v) / maxGrowthVal) * grH)
+  const grPoints = growthWaves.map((w, idx) => ({
+    cx: 96 + idx * 124,
+    cy: gyFor(w.cumulativeWeightedUsd),
+    ...w,
+  }))
+  const curveD = grPoints.map((pt, idx) => {
+    if (idx === 0) return `M ${pt.cx} ${pt.cy}`
+    const prev = grPoints[idx - 1]!
+    const midX = Math.round((prev.cx + pt.cx) / 2)
+    return `C ${midX} ${prev.cy}, ${midX} ${pt.cy}, ${pt.cx} ${pt.cy}`
+  }).join(' ')
+
+  const growthTrajectorySvg = `<svg viewBox="0 0 668 334" width="100%" height="334" role="img" aria-label="Sales growth close waves and cumulative trajectory">
+    ${[0, 0.33, 0.66, 1].map(f => {
+      const ly = Math.round(grBottom - f * grH)
+      return `<line x1="48" y1="${ly}" x2="652" y2="${ly}" stroke="#E6ECF5" stroke-width="1"/>
+              <text x="42" y="${ly + 4}" text-anchor="end" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(maxGrowthVal * f))}</text>`
+    }).join('')}
+    ${grPoints.map(pt => {
+      const gTop = gyFor(pt.grossUsd)
+      const wTop = gyFor(pt.weightedUsd)
+      return `
+        <rect x="${pt.cx - 30}" y="${gTop}" width="28" height="${Math.max(4, grBottom - gTop)}" rx="6" fill="#90C2F9"/>
+        <rect x="${pt.cx + 2}" y="${wTop}" width="28" height="${Math.max(4, grBottom - wTop)}" rx="6" fill="#0176D3"/>
+        <text x="${pt.cx}" y="${grBottom + 20}" text-anchor="middle" fill="#032D60" font-size="12" font-weight="800" font-family="Segoe UI, sans-serif">${esc(pt.period)}</text>
+        <text x="${pt.cx}" y="${grBottom + 35}" text-anchor="middle" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${pt.dealCount} deals · ${esc(fmtUsdShort(pt.grossUsd))}</text>
+      `
+    }).join('')}
+    <path d="${curveD}" fill="none" stroke="#2E844A" stroke-width="3.5" stroke-linecap="round"/>
+    ${grPoints.map(pt => `
+      <circle cx="${pt.cx}" cy="${pt.cy}" r="6" fill="#2E844A" stroke="#FFFFFF" stroke-width="2"/>
+      <rect x="${pt.cx - 34}" y="${Math.max(4, pt.cy - 25)}" width="68" height="17" rx="5" fill="#E6F7ED"/>
+      <text x="${pt.cx}" y="${Math.max(16, pt.cy - 13)}" text-anchor="middle" fill="#1E6B38" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(pt.cumulativeWeightedUsd))}</text>
+    `).join('')}
+    <line x1="48" y1="${grBottom}" x2="652" y2="${grBottom}" stroke="#CBD5E1" stroke-width="1.5"/>
+  </svg>`
+
+  // ============================================================================
+  // BESPOKE SVG 7: CUSTOMER CHURN, OVERDUE SLIPPAGE & RETENTION EXPOSURE RADAR
+  // ============================================================================
+  const protectedBookUsd = Math.max(0, totalPipelineUsd - overduePipelineUsd - unapprovedSlipRiskUsd)
+  const churnBands = [
+    { label: 'On-Schedule Protected Book', sub: 'Healthy future close dates', val: protectedBookUsd, col: '#2E844A' },
+    { label: 'Installed-Base Upgrades & Renewals', sub: `${installedBaseDealCount} existing customer expansions`, val: installedBaseRenewalUsd, col: '#0176D3' },
+    { label: 'Unapproved Gate / Slip Exposure', sub: 'High-value deals needing Deal Desk sign-off', val: unapprovedSlipRiskUsd, col: '#C86400' },
+    { label: 'Overdue Close-Date Slippage', sub: `${overdueDealCount} deals past CloseDate · Immediate churn risk`, val: overduePipelineUsd, col: '#BA0517' },
+  ]
+  const maxChurnBand = Math.max(1, totalPipelineUsd, ...churnBands.map(b => b.val))
+  const scatterItems = [...churnWatchlist]
+    .slice(0, 5)
+    .sort((a, b) => a.daysOverdue - b.daysOverdue)
+  const maxOverdueDays = Math.max(60, ...scatterItems.map(s => s.daysOverdue))
+
+  const churnRadarSvg = `<svg viewBox="0 0 668 334" width="100%" height="334" role="img" aria-label="Customer churn and overdue slippage exposure">
+    ${churnBands.map((b, idx) => {
+      const by = 8 + idx * 45
+      const bw = Math.max(10, Math.round((b.val / maxChurnBand) * 300))
+      return `
+        <text x="10" y="${by + 16}" fill="#032D60" font-size="12" font-weight="800" font-family="Segoe UI, sans-serif">${esc(b.label)}</text>
+        <text x="10" y="${by + 30}" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(b.sub)}</text>
+        <rect x="276" y="${by + 8}" width="300" height="18" rx="6" fill="#EDF3FA"/>
+        <rect x="276" y="${by + 8}" width="${bw}" height="18" rx="6" fill="${b.col}"/>
+        <text x="656" y="${by + 22}" text-anchor="end" fill="${b.col}" font-size="13.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(b.val))}</text>
+      `
+    }).join('')}
+    <line x1="10" y1="196" x2="658" y2="196" stroke="#DCE5F2" stroke-width="1.2"/>
+    <text x="10" y="214" fill="#032D60" font-size="11.5" font-weight="800" letter-spacing="0.06em" font-family="Segoe UI, sans-serif">SLIPPAGE &amp; RENEWAL SEVERITY TIMELINE (ORDERED BY OVERDUE AGE &amp; VALUE)</text>
+    <rect x="10" y="222" width="648" height="106" rx="12" fill="#F8FAFD" stroke="#E2E8F0"/>
+    <line x1="48" y1="266" x2="620" y2="266" stroke="#CBD5E1" stroke-width="1.5"/>
+    <text x="48" y="319" fill="#0176D3" font-size="10" font-weight="700" font-family="Segoe UI, sans-serif">Upcoming Renewal →</text>
+    <text x="334" y="319" text-anchor="middle" fill="#C86400" font-size="10" font-weight="700" font-family="Segoe UI, sans-serif">Moderate Slippage →</text>
+    <text x="620" y="319" text-anchor="end" fill="#BA0517" font-size="10" font-weight="800" font-family="Segoe UI, sans-serif">Severe Overdue (${maxOverdueDays}d+)</text>
+    ${scatterItems.map((item, idx) => {
+      const span = scatterItems.length > 1 ? 512 / (scatterItems.length - 1) : 0
+      const sx = scatterItems.length === 1 ? 334 : Math.round(78 + idx * span)
+      const sy = 266
+      const r = 19
+      const col = item.category === 'OVERDUE SLIP' ? '#BA0517' : item.category === 'RENEWAL / UPGRADE' ? '#0176D3' : '#C86400'
+      const shortAcc = item.account.length > 13 ? `${item.account.slice(0, 12)}…` : item.account
+      const agePill = item.daysOverdue > 0 ? `+${item.daysOverdue}d past` : 'On-Track'
+      return `
+        <circle cx="${sx}" cy="${sy}" r="${r}" fill="${col}" stroke="#FFFFFF" stroke-width="2.5"/>
+        <text x="${sx}" y="${sy - r - 6}" text-anchor="middle" fill="#032D60" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(shortAcc)}</text>
+        <text x="${sx}" y="${sy + 3.5}" text-anchor="middle" fill="#FFFFFF" font-size="8.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(item.amountUsd))}</text>
+        <text x="${sx}" y="${sy + r + 13}" text-anchor="middle" fill="${col}" font-size="9.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(agePill)}</text>
+      `
+    }).join('')}
+  </svg>`
+
+  // ============================================================================
   // INTERACTIVE 1280x720 COPILOTFORCE SLDS-2 COSMOS HTML STAGE
   // ============================================================================
   const badgeStyleByTone: Record<CopilotforceReportResult['statusTone'], string> = {
@@ -1137,6 +1536,52 @@ export function synthesizeCopilotforceReportPack(params: {
       </div>`
   }).join('')
 
+  const churnRowsHtml = churnWatchlist.slice(0, 4).map((c, i) => {
+    const pillCss = c.category === 'OVERDUE SLIP'
+      ? 'background:#FDECEE;color:#BA0517;'
+      : c.category === 'RENEWAL / UPGRADE'
+        ? 'background:#E6F2FF;color:#0176D3;'
+        : 'background:#FFF4E5;color:#9A4B00;'
+    return `
+      <div id="report-churn-${i}" style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:8px 12px;border-radius:10px;background:${i % 2 === 0 ? '#F8FAFD' : '#FFFFFF'};border:1px solid #E5ECF6;">
+        <div style="min-width:0;">
+          <div style="font-size:13px;font-weight:800;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.name)}</div>
+          <div style="font-size:11px;color:#526071;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.account)} · Close ${esc(c.closeDate)}${c.daysOverdue > 0 ? ` (${c.daysOverdue}d past)` : ''}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:14.5px;font-weight:800;color:#032D60;">${esc(fmtUsdShort(c.amountUsd))}</div>
+          <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:9px;font-weight:800;${pillCss}">${esc(c.category)}</span>
+        </div>
+      </div>`
+  }).join('')
+
+  const growthMotionRowsHtml = [
+    { label: 'New Logo & Strategic Acquisition', rightLabel: fmtUsdShort(newLogoPipelineUsd), pct: Math.round((newLogoPipelineUsd / Math.max(1, totalPipelineUsd)) * 100), col: '#032D60' },
+    { label: 'Installed-Base Customer Upgrades', rightLabel: fmtUsdShort(installedBaseRenewalUsd), pct: Math.round((installedBaseRenewalUsd / Math.max(1, totalPipelineUsd)) * 100), col: '#0176D3' },
+    ...topIndustries.slice(0, 2).map(([ind, cnt]) => {
+      const matchedUsd = dealsPool
+        .filter(d => industryByAccount.get(d.account.toLowerCase()) === ind)
+        .reduce((s, d) => s + d.amountUsd, 0)
+      const sharePct = Math.round((cnt / Math.max(1, activeAccountCount)) * 100)
+      return {
+        label: `Sector: ${ind} (${cnt} accts)`,
+        rightLabel: matchedUsd > 0 ? fmtUsdShort(matchedUsd) : `${sharePct}% of accounts`,
+        pct: matchedUsd > 0 ? Math.round((matchedUsd / Math.max(1, totalPipelineUsd)) * 100) : sharePct,
+        col: '#2E844A',
+      }
+    }),
+  ].map(row => {
+    const clampedPct = Math.max(8, Math.min(100, row.pct))
+    return `
+      <div style="padding:7px 0;border-bottom:1px solid #EDF2F8;">
+        <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;color:#032D60;margin-bottom:4px;">
+          <span>${esc(row.label)}</span>
+          <span>${esc(row.rightLabel)}</span>
+        </div>
+        <div style="height:8px;background:#EDF3FA;border-radius:999px;overflow:hidden;"><div style="width:${clampedPct}%;height:100%;background:${row.col};border-radius:999px;"></div></div>
+      </div>`
+  }).join('')
+
   const previewHtml = `<!doctype html>
 <html lang="en">
 <head>
@@ -1163,16 +1608,16 @@ export function synthesizeCopilotforceReportPack(params: {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
     box-shadow: 0 2px 10px rgba(3, 45, 96, 0.05);
   }
-  .cf-tabs { display: flex; gap: 5px; background: #EEF3FA; padding: 4px; border-radius: 999px; flex-shrink: 0; }
+  .cf-tabs { display: flex; gap: 3px; background: #EEF3FA; padding: 4px; border-radius: 999px; flex-shrink: 0; }
   .cf-tab {
     border: 0;
     background: transparent;
     color: #334E68;
-    font: 700 12px/1 'Segoe UI', sans-serif;
-    padding: 8px 12px;
+    font: 700 11px/1 'Segoe UI', sans-serif;
+    padding: 7px 9.5px;
     border-radius: 999px;
     white-space: nowrap;
     cursor: pointer;
@@ -1281,8 +1726,8 @@ export function synthesizeCopilotforceReportPack(params: {
           <div style="font-size:11.5px;font-weight:700;color:#526071;">${stages.length} active CRM stages</div>
         </div>
         <div class="cf-card" style="padding:11px 16px;">
-          <div style="font-size:11px;font-weight:800;color:#64748B;letter-spacing:0.07em;">ORG WIN RATE &amp; LEADS</div>
-          <div style="font-size:34px;font-weight:800;color:#2E844A;line-height:1.12;">${winRatePct}%</div>
+          <div style="font-size:11px;font-weight:800;color:#64748B;letter-spacing:0.07em;">${winRatePct > 0 ? 'ORG WIN RATE &amp; LEADS' : 'WEIGHTED YIELD &amp; LEADS'}</div>
+          <div style="font-size:34px;font-weight:800;color:#2E844A;line-height:1.12;">${effectiveConversionPct}%</div>
           <div style="font-size:11.5px;font-weight:700;color:#526071;">${recentLeadCount} inbound leads queued</div>
         </div>
       </div>
@@ -1304,6 +1749,153 @@ export function synthesizeCopilotforceReportPack(params: {
           <div style="border-top:1px solid #E6ECF5;padding-top:8px;">
             <div style="font-size:11px;font-weight:800;letter-spacing:0.07em;color:#64748B;margin-bottom:4px;">REP / OWNER BOOK LEADERBOARD</div>
             ${repRowsHtml || '<div style="font-size:12px;color:#64748B;">No rep breakdown available.</div>'}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2B: DEEP OPPORTUNITIES & DEAL DESK INSPECTOR -->
+    <section id="view-opportunities-desk" class="cf-view" data-active="${params.activeReport === 'opportunities-desk' ? 'true' : 'false'}">
+      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">OPEN OPPORTUNITIES</div>
+          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${opportunityCount} Deals</div>
+          <div style="font-size:11px;font-weight:700;color:#0176D3;">${esc(fmtUsdShort(totalPipelineUsd))} total book</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">HIGH-PROBABILITY (≥75%)</div>
+          <div style="font-size:30px;font-weight:800;color:#2E844A;line-height:1.15;">${esc(fmtUsdShort(highProbUsd))}</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">${highProbDeals.length} commit-ready deals</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">MEGA-DEALS (≥$1M)</div>
+          <div style="font-size:30px;font-weight:800;color:#0176D3;line-height:1.15;">${megaDeals.length} Deals</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">${esc(fmtUsdShort(megaDealsUsd))} combined</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">AVG OPPORTUNITY</div>
+          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${esc(fmtUsdShort(avgDealSizeUsd))}</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">Deal Desk: ${esc(dealDeskStatus)}</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;">
+        <div id="viz-opportunities" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">RANKED TOP OPPORTUNITIES · DEAL SIZE × CLOSE PROBABILITY</span>
+            <span style="font-size:11px;font-weight:700;color:#0176D3;">Live Deal Inspector</span>
+          </div>
+          ${opportunitiesLollipopSvg}
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
+          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;gap:7px;overflow:hidden;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">COMMERCIAL GATES &amp; SWING ROSTER</span>
+              <span style="font-size:11px;font-weight:700;color:#2E844A;">Compliance: ${esc(complianceSummary)}</span>
+            </div>
+            ${dealRowsHtml}
+          </div>
+          <div class="cf-callout">
+            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['opportunities-desk'].calloutTitle)}</div>
+            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['opportunities-desk'].calloutBody)}</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2C: SALES GROWTH TRAJECTORY & CLOSE WAVES -->
+    <section id="view-sales-growth" class="cf-view" data-active="${params.activeReport === 'sales-growth' ? 'true' : 'false'}">
+      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">FORWARD GROWTH WAVE</div>
+          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${esc(fmtUsdShort(forwardWaveUsd > 0 ? forwardWaveUsd : totalPipelineUsd))}</div>
+          <div style="font-size:11px;font-weight:700;color:#2E844A;">Upcoming quarterly expansion</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">NEW LOGO ACQUISITION</div>
+          <div style="font-size:30px;font-weight:800;color:#0176D3;line-height:1.15;">${esc(fmtUsdShort(newLogoPipelineUsd))}</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">${activeAccountCount} active enterprise accounts</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">INSTALLED-BASE UPSELL</div>
+          <div style="font-size:30px;font-weight:800;color:#2E844A;line-height:1.15;">${esc(fmtUsdShort(installedBaseRenewalUsd))}</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">${installedBaseDealCount} upgrade / expansion deals</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">${winRatePct > 0 ? 'WIN RATE &amp; INBOUND' : 'WEIGHTED YIELD &amp; INBOUND'}</div>
+          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${effectiveConversionPct}%</div>
+          <div style="font-size:11px;font-weight:700;color:#0176D3;">${recentLeadCount} recent leads feeding funnel</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;">
+        <div id="viz-growth" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">COHORT GROSS / WEIGHTED BARS &amp; CUMULATIVE GROWTH TRAJECTORY</span>
+            <span style="font-size:11px;font-weight:700;color:#2E844A;">Emerald = Cumulative Weighted</span>
+          </div>
+          ${growthTrajectorySvg}
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
+          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
+            <div style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;margin-bottom:4px;">GROWTH DRIVERS BY MOTION &amp; SECTOR</div>
+            <div style="display:flex;flex-direction:column;gap:4px;flex:1;">${growthMotionRowsHtml}</div>
+          </div>
+          <div class="cf-callout">
+            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['sales-growth'].calloutTitle)}</div>
+            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['sales-growth'].calloutBody)}</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2D: CUSTOMER CHURN, OVERDUE SLIPPAGE & RETENTION RADAR -->
+    <section id="view-churn-retention" class="cf-view" data-active="${params.activeReport === 'churn-retention' ? 'true' : 'false'}">
+      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">OVERDUE / SLIPPED RISK</div>
+          <div style="font-size:30px;font-weight:800;color:${overdueDealCount > 0 ? '#BA0517' : '#2E844A'};line-height:1.15;">${esc(fmtUsdShort(overduePipelineUsd))}</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">${overdueDealCount} deals past target CloseDate</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">INSTALLED-BASE RENEWALS</div>
+          <div style="font-size:30px;font-weight:800;color:#0176D3;line-height:1.15;">${esc(fmtUsdShort(installedBaseRenewalUsd))}</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">${installedBaseDealCount} customer upgrade / refresh deals</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">ON-SCHEDULE BOOK HEALTH</div>
+          <div style="font-size:30px;font-weight:800;color:${retentionHealthPct >= 88 ? '#2E844A' : '#C86400'};line-height:1.15;">${retentionHealthPct}%</div>
+          <div style="font-size:11px;font-weight:700;color:#526071;">${esc(fmtUsdShort(protectedBookUsd))} protected on-time</div>
+        </div>
+        <div class="cf-card" style="padding:10px 15px;">
+          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">ACCOUNTS MONITORED</div>
+          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${activeAccountCount}</div>
+          <div style="font-size:11px;font-weight:700;color:${accountHealth.toLowerCase() === 'amber' ? '#C86400' : '#2E844A'};">Focus Health: ${esc(accountHealth)}</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;">
+        <div id="viz-churn" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">CHURN, SLIPPAGE &amp; RETENTION EXPOSURE RADAR</span>
+            <span style="font-size:11px;font-weight:800;color:#BA0517;">Crimson = Overdue CloseDate</span>
+          </div>
+          ${churnRadarSvg}
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
+          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;gap:7px;overflow:hidden;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">PRIORITY CHURN &amp; SLIPPAGE WATCHLIST</span>
+              <span style="font-size:11px;font-weight:700;color:#BA0517;">${churnWatchlist.length} Flagged</span>
+            </div>
+            ${churnRowsHtml || '<div style="font-size:13px;color:#64748B;">Zero overdue or at-risk renewal items flagged.</div>'}
+          </div>
+          <div class="cf-callout">
+            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['churn-retention'].calloutTitle)}</div>
+            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['churn-retention'].calloutBody)}</div>
           </div>
         </div>
       </div>
@@ -1576,10 +2168,15 @@ export function synthesizeCopilotforceReportPack(params: {
   ].join('\n')
 
   const speechByReport: Record<CopilotforceReportType, string> = {
-    'forecast-waterfall': `I've pulled up our Copilotforce Forecast Waterfall on screen: we're tracking ${fmtUsdShort(riskAdjustedLandingUsd)} in risk-adjusted landing against our ${fmtUsdShort(quotaTargetUsd)} target, or ${attainmentPct} percent attainment, with ${fmtUsdShort(unapprovedSlipRiskUsd)} gated on Deal Desk sign-off. Shall we drill into the swing deals or switch to the Mutual Close Plan?`,
-    'pipeline-velocity': `Here's the live Copilotforce Pipeline Funnel and Maturity Donut on screen: ${fmtUsdShort(totalPipelineUsd)} open across ${opportunityCount} deals, ${fmtUsdShort(weightedPipelineUsd)} weighted, and a ${winRatePct} percent win rate. Would you like me to spotlight a stage or jump into the Stakeholder Power Map?`,
-    'stakeholder-map': `I've mapped the Buying Committee Power and Stance matrix for ${accountFocus} on screen across ${stakeholders.length} contacts. ${!hasHighPowerSupporter ? 'Notice the red Buyer Gap in the top-right C-Suite cell — we should multi-thread an executive sponsor right away.' : 'Our C-Suite coverage is mapped, and I have flagged any missing contact emails.'}`,
-    'close-plan': `I've built the dated Mutual Close Plan swimlane and MEDDICC scorecard for ${leadDeal?.name ?? accountFocus} on screen, targeting ${anchorClose}. ${dealDeskUnapproved ? `Gate 3 is flagged red because Deal Desk shows "${dealDeskStatus}" — want me to stage that NextStep update now?` : 'All commercial gates are sequenced cleanly toward signature.'}`,
+    'forecast-waterfall': `Looking at our live Forecast Waterfall on screen, we're tracking ${fmtUsdShort(riskAdjustedLandingUsd)} in risk-adjusted landing against our ${fmtUsdShort(quotaTargetUsd)} target — ${attainmentPct} percent attainment — with ${fmtUsdShort(unapprovedSlipRiskUsd)} currently gated on Deal Desk sign-off. Shall we drill into the swing deals or review the Mutual Close Plan?`,
+    'pipeline-velocity': `I've put the live Pipeline Funnel and Maturity Donut on screen: we hold ${fmtUsdShort(totalPipelineUsd)} across ${opportunityCount} active deals, ${fmtUsdShort(weightedPipelineUsd)} probability-weighted, with ${recentLeadCount} inbound leads feeding the top of the funnel. Want to zoom into our largest open opportunities or check churn exposure?`,
+    'opportunities-desk': `Here's our Ranked Opportunity and Deal Desk board: ${opportunityCount} open deals worth ${fmtUsdShort(totalPipelineUsd)}, led by ${megaDeals.length} million-dollar-plus opportunities totaling ${fmtUsdShort(megaDealsUsd)}. Shall we inspect the flagship deal's close gates or check stakeholder coverage?`,
+    'sales-growth': `I've brought up our Sales Growth Trajectory on screen: forward close waves build to ${fmtUsdShort(forwardWaveUsd > 0 ? forwardWaveUsd : totalPipelineUsd)}, backed by ${fmtUsdShort(newLogoPipelineUsd)} in new-logo acquisition and ${fmtUsdShort(installedBaseRenewalUsd)} in installed-base customer upgrades across ${activeAccountCount} accounts. Want to break down which sectors are driving that surge?`,
+    'churn-retention': overdueDealCount > 0
+      ? `Here's our Churn and Slippage Radar on screen: while ${retentionHealthPct} percent of the book is on schedule, we have ${overdueDealCount} open deals worth ${fmtUsdShort(overduePipelineUsd)} sitting past their close dates alongside ${fmtUsdShort(installedBaseRenewalUsd)} in customer renewals. Shall we walk through the top slipped accounts first?`
+      : `Here's our Retention Radar on screen: 100 percent of open close dates are on schedule, with ${fmtUsdShort(installedBaseRenewalUsd)} across ${installedBaseDealCount} installed-base customer renewals under active management. Want to inspect any specific account's buying committee?`,
+    'stakeholder-map': `I've mapped the Buying Committee Power and Stance matrix for ${accountFocus} across ${stakeholders.length} contacts. ${!hasHighPowerSupporter ? 'The top-right C-Suite cell shows an unthreaded buyer gap, so multi-threading an executive sponsor is our top move.' : 'Our C-Suite sponsors are mapped, with any missing corporate emails flagged on the right.'}`,
+    'close-plan': `I've put the dated Mutual Close Plan swimlane and MEDDICC scorecard for ${leadDeal?.name ?? accountFocus} on screen, targeting ${anchorClose}. ${dealDeskUnapproved ? `Gate 3 is flagged red with Deal Desk showing "${dealDeskStatus}" — would you like me to stage that NextStep update?` : 'All five commercial gates are sequenced toward signature.'}`,
   }
 
   return {
@@ -1600,6 +2197,13 @@ export function synthesizeCopilotforceReportPack(params: {
     weightedPipelineUsd: Math.round(weightedPipelineUsd * 100) / 100,
     commitPipelineUsd: Math.round(commitStageUsd * 100) / 100,
     atRiskPipelineUsd: unapprovedSlipRiskUsd,
+    overduePipelineUsd: Math.round(overduePipelineUsd * 100) / 100,
+    overdueDealCount,
+    installedBaseRenewalUsd: Math.round(installedBaseRenewalUsd * 100) / 100,
+    installedBaseDealCount,
+    newLogoPipelineUsd: Math.round(newLogoPipelineUsd * 100) / 100,
+    retentionHealthPct,
+    activeAccountCount,
     riskAdjustedLandingUsd,
     attainmentPct,
     avgDealSizeUsd,
@@ -1609,6 +2213,8 @@ export function synthesizeCopilotforceReportPack(params: {
     dealDeskStatus,
     complianceSummary,
     waterfallSteps,
+    growthWaves,
+    churnWatchlist,
     stages,
     repLeaderboard,
     topDeals,

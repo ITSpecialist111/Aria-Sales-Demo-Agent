@@ -151,12 +151,46 @@ test('Copilotforce Report Engine synthesizes 4 escaped SLDS 2 Cosmos SVG views, 
   // Strict HTML/SVG escaping
   assert.ok(!out.previewHtml.includes('<img src=x onerror=alert(1)>'))
   assert.ok(out.previewHtml.includes('&lt;img src=x onerror=alert(1)&gt;'))
-  // Contains all 4 interactive SLDS 2 Cosmos views and SVG charts
+  // Contains all 7 interactive SLDS 2 Cosmos views and SVG charts
   assert.ok(out.previewHtml.includes('id="view-forecast-waterfall"'))
   assert.ok(out.previewHtml.includes('id="view-pipeline-velocity"'))
+  assert.ok(out.previewHtml.includes('id="view-opportunities-desk"'))
+  assert.ok(out.previewHtml.includes('id="view-sales-growth"'))
+  assert.ok(out.previewHtml.includes('id="view-churn-retention"'))
   assert.ok(out.previewHtml.includes('id="view-stakeholder-map"'))
   assert.ok(out.previewHtml.includes('id="view-close-plan"'))
   assert.ok(out.previewHtml.includes('<svg viewBox="0 0 688 334"'))
+  assert.equal(out.growthWaves.length, 5)
+
+  // Verify Churn & Overdue Slippage calculation when referenceDateIso is after CloseDate
+  const churnOut = synthesizeCopilotforceReportPack({
+    activeReport: 'churn-retention',
+    referenceDateIso: '2027-02-15',
+    pipelineRaw: JSON.stringify({
+      pipeline: [{
+        stage: 'Proposal/Price Quote',
+        count: 2,
+        total_amount: 4_500_000,
+        weighted_amount: 2_700_000,
+        opportunities: [
+          { id: '006000000000901AAA', name: 'Slipped Renewal Deal', account_name: 'Contoso Ltd', amount: 1_500_000, probability: 60, close_date: '2026-11-30' },
+          { id: '006000000000902AAA', name: 'Healthy Q2 Expansion', account_name: 'Fabrikam Inc', amount: 3_000_000, probability: 75, close_date: '2027-05-20' },
+        ],
+      }],
+    }),
+    opportunitiesRaw: JSON.stringify({
+      opportunities: [
+        { id: '006000000000901AAA', name: 'Slipped Renewal Deal', account_name: 'Contoso Ltd', amount: 1_500_000, probability: 60, close_date: '2026-11-30', type: 'Existing Customer - Replacement' },
+        { id: '006000000000902AAA', name: 'Healthy Q2 Expansion', account_name: 'Fabrikam Inc', amount: 3_000_000, probability: 75, close_date: '2027-05-20', type: 'Existing Customer - Upgrade' },
+      ],
+    }),
+    contactsRaw: '{}',
+  })
+  assert.equal(churnOut.overdueDealCount, 1)
+  assert.equal(churnOut.overduePipelineUsd, 1_500_000)
+  assert.equal(churnOut.installedBaseDealCount, 2)
+  assert.equal(churnOut.installedBaseRenewalUsd, 4_500_000)
+  assert.ok(!/\bnice\b/i.test(churnOut.ariaSpeech))
   // Mosaic widgetDefinition envelope
   const mosaicRoot = (out.widgetDefinition.renderer as { componentOverrides?: { $?: { definition?: string } } })?.componentOverrides?.$
   assert.equal(mosaicRoot?.definition, 'tile/widget')

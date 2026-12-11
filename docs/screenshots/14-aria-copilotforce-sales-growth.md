@@ -1,10 +1,8 @@
-# 14 · Copilotforce Sales Growth Trajectory & Close Waves (`1280×720`)
+# 05 · Forward Growth Surge & Unlogged Work IQ Meeting Gap
 
-**Asset:** `14-aria-copilotforce-sales-growth.png`  
-**Skill Archetype:** Copilotforce `expansion-whitespace` & Forward Revenue Growth  
-**Design System:** Salesforce SLDS 2 ("Cosmos") × Microsoft 365 Copilot Cowork
+![05 · Forward Growth Surge & Unlogged Work IQ Meeting Gap](./14-aria-copilotforce-sales-growth.png)
 
-## Visual Components
-- **4-KPI Growth Hero Strip:** Forward Growth Wave surge, New Logo Acquisition value, Installed-Base Customer Upsell value, and Win Rate / Weighted Conversion Yield + active inbound leads.
-- **Cohort Gross/Weighted Columns + Cubic-Bezier Cumulative Growth Curve (`#viz-growth`):** Plots chronological close cohorts (`Carryover`, current month, `Q1`, `Q2`, `H2+`) with Sky/Cloud-Blue bars and an Emerald cumulative weighted revenue curve labeled at every milestone.
-- **Growth Drivers by Motion & Sector:** Breaks down New Logo vs. Installed-Base Expansion alongside sector pipeline attribution.
+- **Asset:** `14-aria-copilotforce-sales-growth.png` (`1280×720`)
+- **Copilotforce Pillar:** Grow Revenue · Manage Risk · Move Faster
+- **Summary:** Cross-references Microsoft 365 Work IQ upcoming customer meetings against Salesforce MCP to spotlight unlogged expansion pipeline ready to sync live.
+- **Sanitization:** Rendered from illustrative fictitious accounts; zero tenant, org, or customer PII.

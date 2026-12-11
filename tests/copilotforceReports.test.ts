@@ -8,6 +8,7 @@ import { AriaServices, bridgeHandler } from '../server/bridge.ts'
 import type { LiveMeeting } from '../src/liveTypes.ts'
 import {
   setPreviewHtmlActiveReport,
+  simulatePipelineStageShift,
   synthesizeCopilotforceReportPack,
 } from '../src/copilotforceReports.ts'
 
@@ -151,7 +152,7 @@ test('Copilotforce Report Engine synthesizes 4 escaped SLDS 2 Cosmos SVG views, 
   // Strict HTML/SVG escaping
   assert.ok(!out.previewHtml.includes('<img src=x onerror=alert(1)>'))
   assert.ok(out.previewHtml.includes('&lt;img src=x onerror=alert(1)&gt;'))
-  // Contains all 7 interactive SLDS 2 Cosmos views and SVG charts
+  // Contains all 7 interactive Executive Bento views, World Map, 180-deg Renewal Radar, and interactive DOM engine
   assert.ok(out.previewHtml.includes('id="view-forecast-waterfall"'))
   assert.ok(out.previewHtml.includes('id="view-pipeline-velocity"'))
   assert.ok(out.previewHtml.includes('id="view-opportunities-desk"'))
@@ -159,8 +160,26 @@ test('Copilotforce Report Engine synthesizes 4 escaped SLDS 2 Cosmos SVG views, 
   assert.ok(out.previewHtml.includes('id="view-churn-retention"'))
   assert.ok(out.previewHtml.includes('id="view-stakeholder-map"'))
   assert.ok(out.previewHtml.includes('id="view-close-plan"'))
-  assert.ok(out.previewHtml.includes('<svg viewBox="0 0 688 334"'))
+  assert.ok(out.previewHtml.includes('id="bento-world-map-svg"'))
+  assert.ok(out.previewHtml.includes('id="bento-renewal-radar-svg"'))
+  assert.ok(out.previewHtml.includes('window.__ariaSimulateStageShift'))
+  assert.ok(out.previewHtml.includes('window.__ariaApplyWorkIqDeal'))
   assert.equal(out.growthWaves.length, 5)
+
+  // Verify deterministic What-If stage shift computation & knock-on effects
+  const sim = simulatePipelineStageShift({
+    stages: out.stages,
+    deals: out.topDeals,
+    weightedPipelineUsd: out.weightedPipelineUsd,
+    closedWonQtdUsd: out.closedWonQtdUsd,
+    quotaTargetUsd: out.quotaTargetUsd,
+    input: { fromStage: 'Proposal/Price Quote', toStage: 'Negotiation/Review', fractionPct: 100 },
+  })
+  assert.equal(sim.fromStage, 'Proposal/Price Quote')
+  assert.equal(sim.toStage, 'Negotiation/Review')
+  assert.ok(sim.weightedDeltaUsd > 0)
+  assert.ok(sim.afterAttainmentPct > sim.beforeAttainmentPct)
+  assert.ok(sim.dealDeskKnockOn.includes('Deal Desk'))
 
   // Verify Churn & Overdue Slippage calculation when referenceDateIso is after CloseDate
   const churnOut = synthesizeCopilotforceReportPack({
@@ -278,7 +297,30 @@ test('Bridge /api/salesforce/sales-report and /api/export/sales-report enforce G
     }
     assert.ok(Buffer.from(expBody.docxBase64, 'base64').subarray(0, 2).equals(Buffer.from('PK')))
 
-    // 4. External guest joins during switch screenshot capture -> 403 Forbidden
+    // 4. What-If stage-shift and Work IQ -> Cowork sync routes succeed when unrestricted
+    const shiftRes = await app.post('salesforce/sales-report/stage-shift', {
+      callId: 'call-rpt-1',
+      fromStage: 'Proposal/Price Quote',
+      toStage: 'Negotiation/Review',
+      fractionPct: 100,
+    })
+    assert.equal(shiftRes.status, 200)
+    const shiftBody = await shiftRes.json() as { ok: boolean; simulation: { weightedDeltaUsd: number } }
+    assert.equal(shiftBody.ok, true)
+    assert.ok(shiftBody.simulation.weightedDeltaUsd > 0)
+
+    const coworkRes = await app.post('salesforce/workiq-sync-cowork', {
+      callId: 'call-rpt-1',
+      customerName: 'Sterling Sovereign Partners',
+      estimatedAmountUsd: 1_500_000,
+      explicitHumanApproval: true,
+    })
+    assert.equal(coworkRes.status, 200)
+    const coworkBody = await coworkRes.json() as { ok: boolean; conversationId: string }
+    assert.equal(coworkBody.ok, true)
+    assert.ok(coworkBody.conversationId.length > 4)
+
+    // 5. External guest joins during switch screenshot capture -> 403 Forbidden
     let flipGuestDuringScreenshot = true
     services.requestBytes = async () => {
       if (flipGuestDuringScreenshot) guestPresent = true
@@ -291,12 +333,21 @@ test('Bridge /api/salesforce/sales-report and /api/export/sales-report enforce G
     assert.equal(switchDuringJoin.status, 403)
     flipGuestDuringScreenshot = false
 
-    // 5. External guest present -> 403 Forbidden on both render and export
+    // 6. External guest present -> 403 Forbidden on render, export, stage-shift, and cowork sync
     guestPresent = true
     const blockedRender = await app.post('salesforce/sales-report', { callId: 'call-rpt-1', activeReport: 'stakeholder-map' })
     assert.equal(blockedRender.status, 403)
     const blockedExport = await app.post('export/sales-report', { callId: 'call-rpt-1', activeReport: 'stakeholder-map' })
     assert.equal(blockedExport.status, 403)
+    const blockedShift = await app.post('salesforce/sales-report/stage-shift', { callId: 'call-rpt-1', fromStage: 'Proposal/Price Quote' })
+    assert.equal(blockedShift.status, 403)
+    const blockedCowork = await app.post('salesforce/workiq-sync-cowork', {
+      callId: 'call-rpt-1',
+      customerName: 'Sterling Sovereign Partners',
+      estimatedAmountUsd: 1_500_000,
+      explicitHumanApproval: true,
+    })
+    assert.equal(blockedCowork.status, 403)
   } finally {
     await app.close()
     for (const p of createdPaths) {

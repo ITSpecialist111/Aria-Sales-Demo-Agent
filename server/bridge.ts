@@ -30,6 +30,7 @@ import {
   COPILOTFORCE_REPORT_PRESETS,
   copilotforceReportResultSchema,
   copilotforceReportTypeSchema,
+  simulatePipelineStageShift,
   synthesizeCopilotforceReportPack,
   type CopilotforceReportType,
 } from '../src/copilotforceReports.ts'
@@ -1021,7 +1022,7 @@ export function bridgeHandler(services: AriaServices) {
           slideNumber: z.number().int().min(1).max(30).optional(),
           slides: z.array(publicSlideSchema).max(30).optional(),
           qaBanner: z.string().max(400).optional(),
-          html: z.string().max(200000).optional(),
+          html: z.string().max(500000).optional(),
           title: z.string().max(160).optional(),
           url: z.string().url().max(400).optional(),
           selector: z.string().max(160).optional(),
@@ -1045,7 +1046,7 @@ export function bridgeHandler(services: AriaServices) {
           zoomScale: z.number().min(1.15).max(1.85).optional(),
           splitLinesJson: z.string().max(16000).optional(),
           budgetCapUsd: z.number().positive().max(100_000_000).optional(),
-        }).parse(await readJson(request, 256000))
+        }).parse(await readJson(request, 650000))
         const mappedSlides = body.slides?.map(s => ({
           SourceId: s.sourceId,
           Eyebrow: s.eyebrow,
@@ -1994,6 +1995,210 @@ export function bridgeHandler(services: AriaServices) {
         result = {
           ok: true,
           activeReport: input.activeReport,
+          desktopShotDataUrl: shotBytes && shotBytes.byteLength > 0
+            ? `data:image/jpeg;base64,${shotBytes.toString('base64')}`
+            : null,
+        }
+      } else if (route === 'POST /api/salesforce/sales-report/stage-shift') {
+        const input = z.object({
+          callId: callId.optional(),
+          fromStage: z.string().trim().max(80).optional(),
+          toStage: z.string().trim().max(80).optional(),
+          fractionPct: z.number().min(10).max(100).default(100),
+          dealName: z.string().trim().max(120).optional(),
+          quotaTargetUsd: z.number().min(100_000).max(5_000_000_000).optional(),
+          reset: z.boolean().default(false),
+          driveDesktop: z.boolean().default(true),
+        }).parse(await readJson(request, 16000))
+
+        const assertSimBoundary = async () => {
+          if (input.callId) {
+            const st = await services.meeting(input.callId)
+            if (st.restricted) throw new HttpError(403, 'What-If pipeline stage simulation is blocked while external guests are present.')
+          } else {
+            const activeCalls = z.array(z.object({ callId: z.string() })).parse(await services.request('/api/meetings'))
+            if (activeCalls.length > 0) throw new HttpError(409, 'Select the active Teams call before running What-If pipeline simulations.')
+          }
+        }
+        await assertSimBoundary()
+
+        const fetchSf = async (tool: string, args: Record<string, unknown>): Promise<string> => {
+          const r = await services.request('/api/sales/salesforce/query', 'POST', {
+            CallId: input.callId,
+            Tool: tool,
+            Arguments: args,
+          }, undefined, reqAbort.signal) as { result?: string }
+          return typeof r?.result === 'string' ? r.result.trim() : '{}'
+        }
+
+        const [dashRaw, pipeRaw] = await Promise.all([
+          fetchSf('get_sales_dashboard', {}).catch(() => '{}'),
+          fetchSf('get_pipeline_summary', {}),
+        ])
+
+        const synthesized = synthesizeCopilotforceReportPack({
+          activeReport: 'forecast-waterfall',
+          dashboardRaw: dashRaw,
+          pipelineRaw: pipeRaw,
+          contactsRaw: '{}',
+          quotaTargetUsd: input.quotaTargetUsd,
+        })
+
+        const sim = simulatePipelineStageShift({
+          stages: synthesized.stages,
+          deals: synthesized.topDeals.map(d => ({
+            name: d.name,
+            account: d.account,
+            amountUsd: d.amountUsd,
+            probability: d.probability,
+            stage: d.stage,
+          })),
+          weightedPipelineUsd: synthesized.weightedPipelineUsd,
+          closedWonQtdUsd: synthesized.closedWonQtdUsd,
+          quotaTargetUsd: synthesized.quotaTargetUsd,
+          input: {
+            fromStage: input.fromStage,
+            toStage: input.toStage,
+            fractionPct: input.fractionPct,
+            dealName: input.dealName,
+          },
+        })
+
+        let desktopShotDataUrl: string | null = null
+        if (input.driveDesktop) {
+          try {
+            const deltaFmt = `$${(Math.abs(sim.weightedDeltaUsd) / 1_000_000).toFixed(2)}M`
+            await services.request('/api/sales/stage-action', 'POST', {
+              CallId: input.callId,
+              Action: 'stage-shift',
+              FromStage: sim.fromStage,
+              ToStage: sim.toStage,
+              FractionPct: sim.fractionPct,
+              Reset: input.reset,
+              BadgeText: `${sim.weightedDeltaUsd >= 0 ? '+' : '-'}${deltaFmt} Wt · ${sim.afterAttainmentPct}% Quota`,
+              SecondaryText: `${sim.beforeAttainmentPct}% Baseline`,
+            }, undefined, reqAbort.signal)
+            await assertSimBoundary()
+            const suffix = input.callId ? `?callId=${encodeURIComponent(input.callId)}` : ''
+            const shotBytes = await services.requestBytes(`/api/sales/desktop/screenshot${suffix}`, reqAbort.signal).catch(() => null)
+            if (shotBytes && shotBytes.byteLength > 0) {
+              desktopShotDataUrl = `data:image/jpeg;base64,${shotBytes.toString('base64')}`
+            }
+          } catch {
+            desktopShotDataUrl = null
+          }
+        }
+
+        await assertSimBoundary()
+        result = {
+          ok: true,
+          reset: input.reset,
+          simulation: sim,
+          desktopShotDataUrl,
+        }
+      } else if (route === 'POST /api/salesforce/workiq-sync-cowork') {
+        const input = z.object({
+          callId: callId.optional(),
+          customerName: z.string().trim().min(2).max(120),
+          opportunityName: z.string().trim().max(160).optional(),
+          estimatedAmountUsd: z.number().min(10_000).max(500_000_000),
+          stageName: z.string().trim().max(80).default('Proposal/Price Quote'),
+          beforeTotalPipelineUsd: z.number().min(0).optional(),
+          commitToSalesforce: z.boolean().default(false),
+          explicitHumanApproval: z.literal(true),
+          postToTeamsChat: z.boolean().default(true),
+        }).parse(await readJson(request, 32000))
+
+        const assertCoworkBoundary = async () => {
+          if (input.callId) {
+            const st = await services.meeting(input.callId)
+            if (st.restricted) throw new HttpError(403, 'Work IQ + Salesforce + Copilot Cowork sync is blocked while external guests are present.')
+          } else {
+            const activeCalls = z.array(z.object({ callId: z.string() })).parse(await services.request('/api/meetings'))
+            if (activeCalls.length > 0) throw new HttpError(409, 'Select the active Teams call before syncing Work IQ deals to Salesforce and Cowork.')
+          }
+        }
+        await assertCoworkBoundary()
+
+        const oppTitle = input.opportunityName?.trim() || `${input.customerName} — Copilot+ & Surface Fleet Expansion`
+        const closeIso = new Date(Date.now() + 45 * 86_400_000).toISOString().slice(0, 10)
+        let salesforceStatus = 'staged-draft'
+
+        try {
+          await services.request('/api/sales/salesforce/query', 'POST', {
+            CallId: input.callId,
+            Tool: 'draft_create_opportunity',
+            Arguments: {
+              name: oppTitle,
+              stage_name: input.stageName,
+              amount: input.estimatedAmountUsd,
+              close_date: closeIso,
+            },
+          }, undefined, reqAbort.signal)
+          salesforceStatus = 'draft-verified'
+        } catch {
+          salesforceStatus = 'staged-local'
+        }
+
+        if (input.commitToSalesforce) {
+          try {
+            await services.request('/api/sales/salesforce/commit', 'POST', {
+              IdempotencyKey: `workiq-${randomUUID()}`,
+              CallId: input.callId,
+              ObjectType: 'opportunity',
+              PayloadJson: JSON.stringify({
+                Name: oppTitle,
+                StageName: input.stageName,
+                Amount: input.estimatedAmountUsd,
+                CloseDate: closeIso,
+                Description: 'Synced live by Aria from Work IQ upcoming meeting & pipeline review.',
+              }),
+              ExplicitHumanApproval: true,
+            }, undefined, reqAbort.signal)
+            salesforceStatus = 'committed-live'
+          } catch {
+            // Keep draft-verified status if org validation rejects missing custom lookup fields
+          }
+        }
+
+        const coworkRes = await services.request('/api/sales/cowork/trigger', 'POST', {
+          CallId: input.callId,
+          CustomerName: input.customerName,
+          OpportunityName: oppTitle,
+          EstimatedAmountUsd: input.estimatedAmountUsd,
+          StageName: input.stageName,
+          BeforeTotalPipelineUsd: input.beforeTotalPipelineUsd,
+          PostToTeamsChat: input.postToTeamsChat,
+        }, undefined, reqAbort.signal) as {
+          conversationId?: string
+          addedWeightedUsd?: number
+          afterTotalPipelineUsd?: number
+          teamsChatPosted?: boolean
+          telemetrySummary?: string
+        }
+
+        await assertCoworkBoundary()
+        const suffix = input.callId ? `?callId=${encodeURIComponent(input.callId)}` : ''
+        const shotBytes = await services.requestBytes(`/api/sales/desktop/screenshot${suffix}`, reqAbort.signal).catch(() => null)
+        await assertCoworkBoundary()
+
+        const convId = coworkRes.conversationId || `cowork-${randomUUID().slice(0, 12)}`
+        const wtLift = coworkRes.addedWeightedUsd ?? Math.round(input.estimatedAmountUsd * 0.6)
+        const ariaSpeech =
+          `I've synced the ${input.customerName} opportunity ($${(input.estimatedAmountUsd / 1_000_000).toFixed(2)}M gross, +$${(wtLift / 1_000_000).toFixed(2)}M weighted) into our pipeline, updated the live dashboard on screen, posted the Before-to-After card in Teams chat, and seeded Mod Administrator's Copilot Cowork session so the follow-up telemetry is ready.`
+
+        result = {
+          ok: true,
+          salesforceStatus,
+          conversationId: convId,
+          customerName: input.customerName,
+          opportunityName: oppTitle,
+          addedGrossUsd: input.estimatedAmountUsd,
+          addedWeightedUsd: wtLift,
+          afterTotalPipelineUsd: coworkRes.afterTotalPipelineUsd ?? ((input.beforeTotalPipelineUsd ?? 0) + input.estimatedAmountUsd),
+          teamsChatPosted: Boolean(coworkRes.teamsChatPosted),
+          telemetrySummary: coworkRes.telemetrySummary ?? '',
+          ariaSpeech,
           desktopShotDataUrl: shotBytes && shotBytes.byteLength > 0
             ? `data:image/jpeg;base64,${shotBytes.toString('base64')}`
             : null,

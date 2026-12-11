@@ -42,23 +42,25 @@ Modeled on official **Copilotforce** Native Mosaic skills (`forecast-narrative`,
 
 | 01 · Forecast Bridge Waterfall & Quota Meter | 02 · Dual-Layer Stage Funnel & Maturity Donut |
 | :---: | :---: |
-| ![Copilotforce Forecast Waterfall](./docs/screenshots/09-aria-copilotforce-forecast-waterfall.png) | ![Copilotforce Pipeline Funnel and Mix](./docs/screenshots/10-aria-copilotforce-pipeline-funnel.png) |
-| **`forecast-narrative`:** Quota Attainment Bullet Meter + 6-step Running-Total Waterfall Bridge (`Won QTD` -> `Commit` -> `Proposal` -> `Gate Risk` -> `Net Landing`) with direct currency labels. | **`team-pipeline`:** Dual-encoding Horizontal Stage Funnel (Total Book vs. Weighted Core), trigonometric Weighted Maturity Donut, and Rep/Owner Leaderboard. |
-
-| 03 · Ranked Opportunities & Deal Desk Inspector | 04 · Sales Growth Trajectory & Close Waves |
+| 01 · Executive Bento Sales Overview (Grow Revenue) | 02 · Global Customer Footprint World Map (Grow Revenue) |
 | :---: | :---: |
-| ![Copilotforce Ranked Opportunities](./docs/screenshots/13-aria-copilotforce-opportunities-desk.png) | ![Copilotforce Sales Growth Trajectory](./docs/screenshots/14-aria-copilotforce-sales-growth.png) |
-| **`deal-signals`:** Ranked Opportunity Size × Close-Probability Lollipop Matrix (`80%` Emerald, `60–74%` Cloud Blue, `<60%` Amber), Mega-Deal concentration, and Deal Desk gates. | **`expansion-whitespace`:** Chronological Cohort Gross/Weighted Columns + Cubic-Bezier Cumulative Growth Trajectory Curve + New Logo vs. Installed-Base Expansion split. |
+| ![Executive Bento Sales Overview](./docs/screenshots/09-aria-copilotforce-forecast-waterfall.png) | ![Global Customer Footprint World Map](./docs/screenshots/10-aria-copilotforce-pipeline-funnel.png) |
+| **`pipeline-review` & `forecast-narrative`:** Dark 3-KPI hero tower (`Total Pipeline`, `Weighted Revenue`, `Active Customers`), smooth cubic-bezier monthly sales & pipeline wave trends, regional ring donut, capsule stage bars, and Work IQ signal cards. | **`team-pipeline` & Global Footprint:** Live Salesforce `BillingCountry` hubs across **London · UK**, **New York · US**, **Frankfurt · EU**, and **Singapore · APAC** with transatlantic and EMEA–APAC deal corridors. |
 
-| 05 · Customer Churn, Overdue Slippage & Retention Radar | 06 · Buying Committee Power × Stance Heatmap |
+| 03 · 180° Multi-Quarter Renewal & Risk Radar (Manage Risk) | 04 · Interactive What-If Stage Shift & Live Telestrator |
 | :---: | :---: |
-| ![Copilotforce Churn and Retention Radar](./docs/screenshots/15-aria-copilotforce-churn-retention.png) | ![Copilotforce Stakeholder Heatmap](./docs/screenshots/11-aria-copilotforce-stakeholder-heatmap.png) |
-| **`renewal-radar` & `customer-health`:** Contrasts On-Schedule Protected Book against Overdue Close-Date Slippage and Installed-Base Renewals, with an ordered Severity Timeline (`+days past`). | **`stakeholder-map`:** 3×3 Diverging Power × Support Matrix highlighting mobilized C-Suite sponsors (`CIO+CISO`), missing-email hygiene risks (`CFO`), and unthreaded `BUYER GAP` cells. |
+| ![180-Degree Semicircular Renewal Radar](./docs/screenshots/15-aria-copilotforce-churn-retention.png) | ![Interactive What-If Stage Shift and Telestrator](./docs/screenshots/16-aria-whatif-stage-shift-telestrator.png) |
+| **`renewal-radar` & `customer-health`:** 180° semicircular 4-sector × 4-ring close-proximity radar (`Overdue & M365 Risk` -> `Closing This Quarter` -> `Q1 Wave` -> `Q2–H2 Horizon`) with monetary `$` bubble sizing and dashed Outlook/Teams risk halos. | **`simulate_pipeline_stage_shift` + `point_and_annotate_chart`:** Live What-If stage advancement (`Proposal -> Negotiation`) animating ghost bars, jump arc, `+$2.37M` weighted lift, Deal Desk & mid-funnel backfill knock-on effects, Aria's pointer cursor, and `LIVE DELTA` telestrator ring. |
 
-| 07 · Mutual Close Plan Swimlane & MEDDICC Scorecard |
-| :---: |
-| ![Copilotforce Close Plan and MEDDICC](./docs/screenshots/12-aria-copilotforce-close-plan-meddicc.png) |
-| **`close-plan` & `deal-review`:** 5-Gate Dated Path-to-Signature Swimlane (`US` / `CUSTOMER` / `JOINT` + Crimson Deal Desk blockers) and 6-pillar MEDDICC Scorecard. |
+| 05 · Deal Review & Deal Desk Margin Gates (Manage Risk) | 06 · Forward Growth Surge & Unlogged Work IQ Meeting Gap |
+| :---: | :---: |
+| ![Copilotforce Ranked Opportunities](./docs/screenshots/13-aria-copilotforce-opportunities-desk.png) | ![Copilotforce Sales Growth and Work IQ Gap](./docs/screenshots/14-aria-copilotforce-sales-growth.png) |
+| **`deal-review`:** Ranked enterprise opportunities by deal size × win probability alongside live Deal Desk margin and compliance gate status. | **`discover_workiq_pipeline_gaps`:** Connects Microsoft 365 Work IQ upcoming customer meetings & emails with Salesforce MCP to spot unlogged expansion pipeline ready to sync live. |
+
+| 07 · Buying Committee Power × Support Constellation | 08 · Close Plan, 6-Axis MEDDICC Radar & Copilot Cowork (Move Faster) |
+| :---: | :---: |
+| ![Copilotforce Stakeholder Heatmap](./docs/screenshots/11-aria-copilotforce-stakeholder-heatmap.png) | ![Copilotforce Close Plan MEDDICC and Cowork](./docs/screenshots/12-aria-copilotforce-close-plan-meddicc.png) |
+| **`stakeholder-map`:** 3×3 Power × Stance constellation highlighting mobilized C-Suite sponsors, missing-email hygiene risks, and unthreaded `BUYER GAP` cells. | **`close-plan` & `call-follow-up` (`sync_workiq_deal_and_trigger_cowork`):** 5-gate dated Path-to-Signature swimlane, 6-axis hexagonal MEDDICC radar, live Teams Meeting Chat delta card, and automated Microsoft 365 Copilot / Cowork telemetry handoff. |
 
 > Every image in [`./docs/screenshots/`](./docs/screenshots/) and [`./public/aria-avatar-poster.png`](./public/aria-avatar-poster.md) includes a paired `.md` companion document.
 

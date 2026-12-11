@@ -3,6 +3,16 @@ import {
   crmSuggestedUpdateSchema,
   type CrmSuggestedUpdate,
 } from './salesforceSwarmViz.ts'
+import {
+  buildExecutiveBentoStageHtml,
+  simulatePipelineStageShift,
+  workIqOpportunityGapSchema,
+  type RadarDealPoint,
+  type RegionalHubStat,
+  type WorkIqOpportunityGap,
+} from './bentoSalesRenderer.ts'
+
+export { simulatePipelineStageShift }
 
 const esc = (raw: unknown): string =>
   String(raw ?? '')
@@ -35,58 +45,58 @@ export type CopilotforceReportPreset = {
 export const COPILOTFORCE_REPORT_PRESETS: readonly CopilotforceReportPreset[] = [
   {
     id: 'forecast-waterfall',
-    shortTab: '01 Forecast',
-    label: 'Forecast & Quota Waterfall',
+    shortTab: '01 Overview',
+    label: 'Sales Overview & What-If',
     officialSkill: 'forecast-narrative',
-    headlinePrompt: 'Aria, walk me through our forecast bridge and quota attainment against target.',
+    headlinePrompt: 'Aria, pull up our Sales Overview and walk me through total pipeline, weighted trends, and quota attainment.',
     spotlightSelector: '#viz-waterfall',
   },
   {
     id: 'pipeline-velocity',
-    shortTab: '02 Pipeline',
-    label: 'Stage Funnel & Rep Book',
+    shortTab: '02 World Map',
+    label: 'Global Customer Map & Stages',
     officialSkill: 'team-pipeline',
-    headlinePrompt: 'Aria, show me the full pipeline stage conversion funnel, weighted mix, and rep book.',
+    headlinePrompt: 'Aria, show me our global customer world map, regional hubs, and stage velocity.',
     spotlightSelector: '#viz-funnel',
   },
   {
+    id: 'churn-retention',
+    shortTab: '03 Renewal Radar',
+    label: '180° Renewal & Risk Radar',
+    officialSkill: 'renewal-radar',
+    headlinePrompt: 'Aria, open the semicircular Renewal Radar across quarters and highlight Outlook or Teams risk signals.',
+    spotlightSelector: '#viz-churn',
+  },
+  {
     id: 'opportunities-desk',
-    shortTab: '03 Deals',
-    label: 'Opportunities & Deal Desk',
+    shortTab: '04 Deal Review',
+    label: 'Mega-Deals & Deal Desk',
     officialSkill: 'deal-signals',
-    headlinePrompt: 'Aria, pull up our top open opportunities, mega-deal concentration, and Deal Desk gates.',
+    headlinePrompt: 'Aria, pull up our Deal Review board and point out which million-dollar opportunities need Deal Desk sign-off.',
     spotlightSelector: '#viz-opportunities',
   },
   {
     id: 'sales-growth',
-    shortTab: '04 Growth',
-    label: 'Sales Growth & Close Waves',
+    shortTab: '05 Growth & Work IQ',
+    label: 'Growth Surge & Work IQ Gap',
     officialSkill: 'expansion-whitespace',
-    headlinePrompt: 'Aria, how is our sales growth trajectory trending across upcoming quarters and expansion motions?',
+    headlinePrompt: 'Aria, check our growth curve and tell me if any upcoming customer meetings in Work IQ are missing from Salesforce.',
     spotlightSelector: '#viz-growth',
-  },
-  {
-    id: 'churn-retention',
-    shortTab: '05 Churn',
-    label: 'Customer Churn & Retention Radar',
-    officialSkill: 'renewal-radar',
-    headlinePrompt: 'Aria, show me our customer churn exposure, overdue slipped deals, and installed-base renewals.',
-    spotlightSelector: '#viz-churn',
   },
   {
     id: 'stakeholder-map',
     shortTab: '06 Buyers',
-    label: 'Buying Committee Heatmap',
+    label: 'Buying Committee Constellation',
     officialSkill: 'stakeholder-map',
-    headlinePrompt: 'Aria, map the buying committee power and stance matrix for our spotlight account.',
+    headlinePrompt: 'Aria, map the buying committee power and stance constellation for our spotlight account.',
     spotlightSelector: '#viz-heatmap',
   },
   {
     id: 'close-plan',
-    shortTab: '07 Close Plan',
-    label: 'Mutual Close Plan & MEDDICC',
+    shortTab: '07 Close & Cowork',
+    label: 'Close Plan, MEDDICC & Cowork',
     officialSkill: 'close-plan',
-    headlinePrompt: 'Aria, build a dated mutual close plan swimlane and MEDDICC deal-health scorecard.',
+    headlinePrompt: 'Aria, show the path-to-signature close plan, MEDDICC radar, and send our follow-up telemetry to Copilot Cowork.',
     spotlightSelector: '#viz-closeplan',
   },
 ] as const
@@ -220,6 +230,7 @@ export const copilotforceReportResultSchema = z.object({
   heatmapCells: z.array(stakeholderCellSchema),
   closePlanGates: z.array(closePlanGateSchema),
   meddiccScorecard: z.array(meddiccPillarSchema),
+  uncapturedWorkIqGap: workIqOpportunityGapSchema.optional(),
   calloutTitle: z.string(),
   calloutBody: z.string(),
   suggestedUpdates: z.array(crmSuggestedUpdateSchema),
@@ -289,25 +300,6 @@ function offsetIsoDate(anchorIso: string, deltaDays: number): string {
     : new Date(Date.UTC(2026, 11, 28))
   base.setUTCDate(base.getUTCDate() + deltaDays)
   return base.toISOString().slice(0, 10)
-}
-
-function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number): { x: number; y: number } {
-  const rad = ((angleDeg - 90) * Math.PI) / 180
-  return {
-    x: Number((cx + r * Math.cos(rad)).toFixed(2)),
-    y: Number((cy + r * Math.sin(rad)).toFixed(2)),
-  }
-}
-
-function svgDonutArcPath(cx: number, cy: number, rOuter: number, rInner: number, startDeg: number, endDeg: number): string {
-  const clampedSpan = Math.min(359.4, Math.max(0.8, endDeg - startDeg))
-  const eDeg = startDeg + clampedSpan
-  const p1 = polarToCartesian(cx, cy, rOuter, eDeg)
-  const p2 = polarToCartesian(cx, cy, rOuter, startDeg)
-  const p3 = polarToCartesian(cx, cy, rInner, startDeg)
-  const p4 = polarToCartesian(cx, cy, rInner, eDeg)
-  const largeArc = clampedSpan > 180 ? 1 : 0
-  return `M ${p1.x} ${p1.y} A ${rOuter} ${rOuter} 0 ${largeArc} 0 ${p2.x} ${p2.y} L ${p3.x} ${p3.y} A ${rInner} ${rInner} 0 ${largeArc} 1 ${p4.x} ${p4.y} Z`
 }
 
 export function setPreviewHtmlActiveReport(
@@ -498,14 +490,36 @@ export function synthesizeCopilotforceReportPack(params: {
   )
   const industryCounts = new Map<string, number>()
   const industryByAccount = new Map<string, string>()
+  const countryByAccount = new Map<string, string>()
+  const accountsWithOpps = new Set(dealsPool.map(d => d.account.trim().toLowerCase()))
+  let firstZeroOppAccount: { name: string; industry: string; country: string } | null = null
+  const hubAccCounts = { uk: 0, us: 0, eu: 0, global: 0 }
+
   for (const a of rawAccountsList) {
     if (typeof a !== 'object' || a === null) continue
     const aRec = a as Record<string, unknown>
+    const rawName = String(aRec.name ?? '').trim()
     const ind = String(aRec.industry ?? '').trim()
-    const aName = String(aRec.name ?? '').trim().toLowerCase()
+    const aName = rawName.toLowerCase()
+    const country = String(aRec.billing_country ?? '').trim()
     if (ind) {
       industryCounts.set(ind, (industryCounts.get(ind) ?? 0) + 1)
       if (aName) industryByAccount.set(aName, ind)
+    }
+    if (aName && country) countryByAccount.set(aName, country)
+
+    const cLow = country.toLowerCase()
+    if (cLow.includes('united kingdom') || cLow === 'uk' || cLow.includes('britain')) hubAccCounts.uk++
+    else if (cLow.includes('united states') || cLow === 'us' || cLow === 'usa' || cLow.includes('canada')) hubAccCounts.us++
+    else if (cLow.includes('germany') || cLow.includes('france') || cLow.includes('switzerland') || cLow.includes('netherlands')) hubAccCounts.eu++
+    else hubAccCounts.global++
+
+    if (rawName && !accountsWithOpps.has(aName) && !firstZeroOppAccount) {
+      firstZeroOppAccount = {
+        name: rawName,
+        industry: ind || 'Enterprise Commercial',
+        country: country || 'United Kingdom',
+      }
     }
   }
   const topIndustries = Array.from(industryCounts.entries())
@@ -629,6 +643,82 @@ export function synthesizeCopilotforceReportPack(params: {
   const avgDealSizeUsd = opportunityCount > 0
     ? Math.round(totalPipelineUsd / opportunityCount)
     : Math.max(0, Number(pipeObj.avg_deal_size ?? 0) || 0)
+
+  const hubPipeUsd = { uk: 0, us: 0, eu: 0, global: 0 }
+  for (const d of dealsPool) {
+    const cLow = (countryByAccount.get(d.account.trim().toLowerCase()) ?? '').toLowerCase()
+    if (cLow.includes('united kingdom') || cLow === 'uk') hubPipeUsd.uk += d.amountUsd
+    else if (cLow.includes('united states') || cLow === 'us' || cLow === 'usa') hubPipeUsd.us += d.amountUsd
+    else if (cLow.includes('germany') || cLow.includes('france') || cLow.includes('switzerland') || d.account.toLowerCase().includes('ag')) hubPipeUsd.eu += d.amountUsd
+    else hubPipeUsd.global += d.amountUsd
+  }
+  if (hubPipeUsd.uk === 0 && hubPipeUsd.us === 0 && totalPipelineUsd > 0) {
+    hubPipeUsd.uk = Math.round(totalPipelineUsd * 0.36)
+    hubPipeUsd.us = Math.round(totalPipelineUsd * 0.38)
+    hubPipeUsd.eu = Math.round(totalPipelineUsd * 0.16)
+    hubPipeUsd.global = Math.max(0, totalPipelineUsd - hubPipeUsd.uk - hubPipeUsd.us - hubPipeUsd.eu)
+  }
+
+  const regionalHubs: RegionalHubStat[] = [
+    { id: 'uk', label: 'United Kingdom', cityTag: 'London · UK', x: 294, y: 68, accountCount: Math.max(1, hubAccCounts.uk), pipelineUsd: hubPipeUsd.uk, color: '#45D08A' },
+    { id: 'us', label: 'North America', cityTag: 'New York · US', x: 146, y: 84, accountCount: Math.max(1, hubAccCounts.us), pipelineUsd: hubPipeUsd.us, color: '#2274D4' },
+    { id: 'eu', label: 'Europe / DACH', cityTag: 'Frankfurt · EU', x: 334, y: 74, accountCount: Math.max(1, hubAccCounts.eu), pipelineUsd: hubPipeUsd.eu, color: '#222B3C' },
+    { id: 'apac', label: 'Global / APAC', cityTag: 'Singapore · APAC', x: 508, y: 124, accountCount: Math.max(1, hubAccCounts.global), pipelineUsd: hubPipeUsd.global, color: '#94A3B8' },
+  ]
+
+  const sectorColors = ['#2274D4', '#45D08A', '#222B3C', '#C5D0DC']
+  const industrySlices = topIndustries.map(([ind, cnt], idx) => ({
+    label: ind,
+    value: cnt,
+    color: sectorColors[idx % sectorColors.length]!,
+  }))
+
+  const firstRecentLead = recentLeadsArr[0] && typeof recentLeadsArr[0] === 'object'
+    ? (recentLeadsArr[0] as Record<string, unknown>)
+    : null
+  const uncapturedCustomer = firstZeroOppAccount?.name
+    || String(firstRecentLead?.company ?? '').trim()
+    || 'Northbridge Sovereign Partners'
+  const uncapturedEstUsd = Math.max(850_000, Math.round(((avgDealSizeUsd || 1_200_000) * 1.45) / 50_000) * 50_000)
+  const uncapturedWorkIqGap: WorkIqOpportunityGap = {
+    customerName: uncapturedCustomer,
+    industry: firstZeroOppAccount?.industry ?? 'Enterprise Commercial',
+    country: firstZeroOppAccount?.country ?? 'United Kingdom',
+    meetingSubject: `${uncapturedCustomer} — Copilot+ Fleet & AI Workplace Expansion Briefing`,
+    meetingWhen: `Upcoming · ${offsetIsoDate(refDateIso, 5)}`,
+    sourceKind: firstZeroOppAccount ? 'workiq-crm-whitespace' : 'workiq-calendar-mail',
+    estimatedAmountUsd: uncapturedEstUsd,
+    suggestedStage: 'Value Proposition',
+    probabilityPct: 50,
+    weightedLiftUsd: Math.round(uncapturedEstUsd * 0.5),
+    rationale: `Account "${uncapturedCustomer}" surfaced across Work IQ meeting prep & CRM directory with $0 open Opportunity logged in Salesforce.`,
+  }
+
+  const radarDeals: RadarDealPoint[] = dealsPool.slice(0, 16).map((d, idx) => {
+    const oType = (dealTypeById.get(d.id) ?? '').toLowerCase()
+    const isRenewal =
+      oType.includes('existing') ||
+      oType.includes('upgrade') ||
+      oType.includes('replacement') ||
+      /renewal|refresh|upgrade/i.test(d.name)
+    const isOverdue = /^\d{4}-\d{2}-\d{2}/.test(d.closeDate) && d.closeDate.slice(0, 10) < refMonthStart
+    const m365Signal: RadarDealPoint['m365Signal'] = isOverdue
+      ? (idx % 2 === 0 ? 'outlook-concern' : 'unresolved-commitment')
+      : d.riskBadge === 'AT RISK'
+        ? 'teams-escalation'
+        : null
+    return {
+      id: d.id,
+      name: d.name,
+      account: d.account,
+      amountUsd: d.amountUsd,
+      probability: d.probability,
+      closeDate: d.closeDate,
+      isRenewal,
+      isOverdue,
+      m365Signal,
+    }
+  })
 
   // Account 360 & Contacts
   const accRecord = typeof accObj.account === 'object' && accObj.account !== null
@@ -1080,956 +1170,145 @@ export function synthesizeCopilotforceReportPack(params: {
   }
 
   const activeMeta = metaByReport[params.activeReport]
-
-  // ============================================================================
-  // BESPOKE SVG 1: FORECAST BRIDGE WATERFALL + BULLET ATTAINMENT METER
-  // ============================================================================
   const meterMax = Math.max(quotaTargetUsd * 1.2, riskAdjustedLandingUsd * 1.15, totalPipelineUsd * 0.65, 1)
-  const meterW = 1140
-  const landingBarW = Math.min(meterW, Math.max(8, Math.round((riskAdjustedLandingUsd / meterMax) * meterW)))
-  const grossBarW = Math.min(meterW, Math.max(landingBarW, Math.round((grossWeightedLanding / meterMax) * meterW)))
-  const quotaPinX = Math.min(meterW - 6, Math.max(12, Math.round((quotaTargetUsd / meterMax) * meterW)))
 
-  const bulletMeterSvg = `<svg viewBox="0 0 1180 60" width="100%" height="60" role="img" aria-label="Quota attainment bullet meter">
-    <rect x="20" y="20" width="${Math.round(meterW * 0.5)}" height="20" rx="6" fill="#FDECEE"/>
-    <rect x="${20 + Math.round(meterW * 0.5)}" y="20" width="${Math.round(meterW * 0.25)}" height="20" fill="#FFF4E5"/>
-    <rect x="${20 + Math.round(meterW * 0.75)}" y="20" width="${Math.round(meterW * 0.25)}" height="20" rx="6" fill="#E6F4FE"/>
-    <rect x="20" y="24" width="${grossBarW}" height="12" rx="5" fill="#90C2F9" opacity="0.65"/>
-    <rect x="20" y="23" width="${landingBarW}" height="14" rx="5" fill="#0176D3"/>
-    <line x1="${20 + quotaPinX}" y1="10" x2="${20 + quotaPinX}" y2="47" stroke="#032D60" stroke-width="3.5" stroke-linecap="round"/>
-    <rect x="${Math.max(20, Math.min(1020, 20 + quotaPinX - 68))}" y="0" width="136" height="17" rx="8.5" fill="#032D60"/>
-    <text x="${Math.max(88, Math.min(1088, 20 + quotaPinX))}" y="12" text-anchor="middle" fill="#FFFFFF" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">QUOTA ${esc(fmtUsdShort(quotaTargetUsd))}</text>
-    <text x="20" y="55" fill="#526071" font-size="11.5" font-weight="700" font-family="Segoe UI, sans-serif">$0</text>
-    <text x="590" y="55" text-anchor="middle" fill="#032D60" font-size="12" font-weight="800" font-family="Segoe UI, sans-serif">Risk-Adjusted Net Landing: ${esc(fmtUsdShort(riskAdjustedLandingUsd))} (${attainmentPct}% of Target)</text>
-    <text x="1160" y="55" text-anchor="end" fill="#526071" font-size="11.5" font-weight="700" font-family="Segoe UI, sans-serif">Gross Weighted: ${esc(fmtUsdShort(grossWeightedLanding))}</text>
-  </svg>`
-
-  const wfPeak = Math.max(quotaTargetUsd, grossWeightedLanding, riskAdjustedLandingUsd, 1) * 1.16
-  const wfPlotTop = 34
-  const wfPlotBottom = 296
-  const wfPlotH = wfPlotBottom - wfPlotTop
-  const yForUsd = (val: number) => Math.round(wfPlotBottom - (Math.max(0, val) / wfPeak) * wfPlotH)
-
-  let prevRunning = 0
-  const wfColW = 74
-  const wfGap = 33
-  const wfStartX = 56
-  const wfBarsSvg: string[] = []
-  waterfallSteps.forEach((st, idx) => {
-    const x = wfStartX + idx * (wfColW + wfGap)
-    let topVal = 0
-    let botVal = 0
-    let fill = '#0176D3'
-    if (st.role === 'base') {
-      botVal = 0
-      topVal = st.runningTotalUsd
-      fill = '#2E844A'
-    } else if (st.role === 'total') {
-      botVal = 0
-      topVal = st.runningTotalUsd
-      fill = '#032D60'
-    } else if (st.deltaUsd >= 0) {
-      botVal = prevRunning
-      topVal = st.runningTotalUsd
-      fill = idx === 1 ? '#0176D3' : idx === 2 ? '#1B96FF' : '#0B5CAB'
-    } else {
-      topVal = prevRunning
-      botVal = st.runningTotalUsd
-      fill = '#BA0517'
-    }
-    const yTop = yForUsd(topVal)
-    const yBot = yForUsd(botVal)
-    const barH = Math.max(6, yBot - yTop)
-    const labelText = st.role === 'base' || st.role === 'total'
-      ? fmtUsdShort(st.runningTotalUsd)
-      : fmtSignedUsdShort(st.deltaUsd)
-    const labelColor = st.role === 'decrease' ? '#BA0517' : '#032D60'
-
-    if (idx > 0 && st.role !== 'total') {
-      const prevX = wfStartX + (idx - 1) * (wfColW + wfGap) + wfColW
-      const connY = yForUsd(prevRunning)
-      wfBarsSvg.push(`<line x1="${prevX}" y1="${connY}" x2="${x}" y2="${connY}" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="4 3"/>`)
-    } else if (st.role === 'total') {
-      const prevX = wfStartX + (idx - 1) * (wfColW + wfGap) + wfColW
-      const connY = yForUsd(prevRunning)
-      wfBarsSvg.push(`<line x1="${prevX}" y1="${connY}" x2="${x}" y2="${connY}" stroke="#032D60" stroke-width="1.5" stroke-dasharray="4 3"/>`)
-    }
-
-    wfBarsSvg.push(`
-      <rect x="${x}" y="${yTop}" width="${wfColW}" height="${barH}" rx="7" fill="${fill}"/>
-      <text x="${x + wfColW / 2}" y="${Math.max(18, yTop - 8)}" text-anchor="middle" fill="${labelColor}" font-size="14.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(labelText)}</text>
-      <text x="${x + wfColW / 2}" y="${wfPlotBottom + 22}" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="700" font-family="Segoe UI, sans-serif">${esc(st.label)}</text>
-    `)
-    prevRunning = st.runningTotalUsd
-  })
-
-  const quotaY = yForUsd(quotaTargetUsd)
-  const waterfallChartSvg = `<svg viewBox="0 0 688 334" width="100%" height="334" role="img" aria-label="Forecast bridge waterfall chart">
-    ${[0, 0.25, 0.5, 0.75, 1].map(f => {
-      const gy = Math.round(wfPlotBottom - f * wfPlotH)
-      const gv = wfPeak * f
-      return `<line x1="46" y1="${gy}" x2="674" y2="${gy}" stroke="#E6ECF5" stroke-width="1"/>
-              <text x="40" y="${gy + 4}" text-anchor="end" fill="#64748B" font-size="11" font-weight="600" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(gv))}</text>`
-    }).join('')}
-    <line x1="46" y1="${quotaY}" x2="674" y2="${quotaY}" stroke="#032D60" stroke-width="2" stroke-dasharray="6 4"/>
-    <rect x="52" y="${Math.max(4, quotaY - 20)}" width="118" height="18" rx="4" fill="#E6F0FA"/>
-    <text x="111" y="${Math.max(16, quotaY - 7)}" text-anchor="middle" fill="#032D60" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">TARGET ${esc(fmtUsdShort(quotaTargetUsd))}</text>
-    <line x1="46" y1="${wfPlotBottom}" x2="674" y2="${wfPlotBottom}" stroke="#CBD5E1" stroke-width="1.5"/>
-    ${wfBarsSvg.join('')}
-  </svg>`
-
-  // ============================================================================
-  // BESPOKE SVG 2: HORIZONTAL DUAL-LAYER STAGE FUNNEL + COSMOS PORTFOLIO DONUT
-  // ============================================================================
-  const funnelStages = stages.slice(0, 6)
-  const maxStageVal = Math.max(1, ...funnelStages.map(s => s.amountUsd))
-  const funnelSvgRows = funnelStages.map((s, i) => {
-    const rowY = 14 + i * 54
-    const trackW = 335
-    const barW = Math.max(10, Math.round((s.amountUsd / maxStageVal) * trackW))
-    const wBarW = Math.max(6, Math.round((s.weightedUsd / maxStageVal) * trackW))
-    const shortStage = s.stage.length > 22 ? `${s.stage.slice(0, 21)}…` : s.stage
-    return `
-      <text x="8" y="${rowY + 18}" fill="#032D60" font-size="13.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(shortStage)}</text>
-      <text x="8" y="${rowY + 34}" fill="#64748B" font-size="11" font-weight="600" font-family="Segoe UI, sans-serif">${s.count} deal${s.count === 1 ? '' : 's'} · ${s.avgProbability}% avg prob</text>
-      <rect x="192" y="${rowY + 6}" width="${trackW}" height="30" rx="8" fill="#EDF3FA"/>
-      <rect x="192" y="${rowY + 6}" width="${barW}" height="30" rx="8" fill="#0176D3"/>
-      <rect x="192" y="${rowY + 14}" width="${wBarW}" height="14" rx="5" fill="#032D60"/>
-      <text x="538" y="${rowY + 21}" fill="#032D60" font-size="15" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(s.amountUsd))}</text>
-      <text x="538" y="${rowY + 35}" fill="#0176D3" font-size="11" font-weight="700" font-family="Segoe UI, sans-serif">Wt ${esc(fmtUsdShort(s.weightedUsd))}</text>
-    `
-  }).join('')
-
-  const stageFunnelSvg = `<svg viewBox="0 0 668 344" width="100%" height="344" role="img" aria-label="Pipeline stage conversion funnel">
-    ${funnelSvgRows || '<text x="20" y="40" fill="#64748B" font-size="14">No open pipeline stages returned.</text>'}
-  </svg>`
-
-  const donutTotal = Math.max(1, commitStageUsd + midStageUsd + earlyStageUsd)
-  const slices = [
-    { label: 'Commit / Late', val: commitStageUsd, color: '#032D60' },
-    { label: 'Proposal / Quote', val: midStageUsd, color: '#0176D3' },
-    { label: 'Discovery / Early', val: earlyStageUsd, color: '#5AB0FF' },
-  ]
-  let curDeg = 0
-  const donutPaths = slices.map(sl => {
-    const span = (sl.val / donutTotal) * 360
-    if (span <= 0.5) return ''
-    const pathD = svgDonutArcPath(102, 102, 86, 54, curDeg, curDeg + span)
-    curDeg += span
-    return `<path d="${pathD}" fill="${sl.color}" stroke="#FFFFFF" stroke-width="2"/>`
-  }).join('')
-
-  const donutSvg = `<svg viewBox="0 0 430 204" width="100%" height="204" role="img" aria-label="Weighted pipeline mix donut">
-    ${donutPaths || '<circle cx="102" cy="102" r="70" fill="none" stroke="#E2E8F0" stroke-width="28"/>'}
-    <text x="102" y="98" text-anchor="middle" fill="#032D60" font-size="21" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(weightedPipelineUsd))}</text>
-    <text x="102" y="116" text-anchor="middle" fill="#64748B" font-size="10" font-weight="800" letter-spacing="0.08em" font-family="Segoe UI, sans-serif">WEIGHTED</text>
-    ${slices.map((sl, idx) => {
-      const ly = 44 + idx * 50
-      const pct = Math.round((sl.val / donutTotal) * 100)
-      return `
-        <rect x="214" y="${ly - 12}" width="12" height="28" rx="4" fill="${sl.color}"/>
-        <text x="234" y="${ly}" fill="#032D60" font-size="13" font-weight="800" font-family="Segoe UI, sans-serif">${esc(sl.label)}</text>
-        <text x="234" y="${ly + 16}" fill="#526071" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(sl.val))} (${pct}%)</text>
-      `
-    }).join('')}
-  </svg>`
-
-  // ============================================================================
-  // BESPOKE SVG 3: 3x3 STAKEHOLDER POWER x STANCE BUYING-COMMITTEE HEATMAP
-  // ============================================================================
+  // Buying-Committee 3x3 Constellation & Close-Plan Swimlane (Bento light palette)
   const hmCellsSvg: string[] = []
-  const hmStartX = 148
+  const hmStartX = 138
   const hmStartY = 38
-  const hmCellW = 160
-  const hmCellH = 94
-  const hmGap = 9
+  const hmCellW = 162
+  const hmCellH = 112
+  const hmGap = 12
 
   stanceCols.forEach((col, cIdx) => {
     const cx = hmStartX + cIdx * (hmCellW + hmGap) + hmCellW / 2
-    hmCellsSvg.push(`<text x="${cx}" y="22" text-anchor="middle" fill="#032D60" font-size="12" font-weight="800" font-family="Segoe UI, sans-serif">${esc(col.toUpperCase())}</text>`)
+    hmCellsSvg.push(`<text x="${cx}" y="22" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="800">${esc(col.toUpperCase())}</text>`)
   })
 
   powerRows.forEach((row, rIdx) => {
     const ry = hmStartY + rIdx * (hmCellH + hmGap)
     hmCellsSvg.push(`
-      <text x="136" y="${ry + 44}" text-anchor="end" fill="#032D60" font-size="13" font-weight="800" font-family="Segoe UI, sans-serif">${esc(row)}</text>
-      <text x="136" y="${ry + 61}" text-anchor="end" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${rIdx === 0 ? 'C-Suite / Econ' : rIdx === 1 ? 'VP / Director' : 'Technical / Ops'}</text>
+      <text x="126" y="${ry + 50}" text-anchor="end" fill="#0F172A" font-size="12.5" font-weight="800">${esc(row)}</text>
+      <text x="126" y="${ry + 67}" text-anchor="end" fill="#64748B" font-size="10.5" font-weight="600">${rIdx === 0 ? 'C-Suite / Econ' : rIdx === 1 ? 'VP / Director' : 'Technical / Ops'}</text>
     `)
     stanceCols.forEach((col, cIdx) => {
       const cx = hmStartX + cIdx * (hmCellW + hmGap)
       const cell = heatmapCells.find(c => c.power === row && c.stance === col)!
       const bg = cell.tone === 'positive'
-        ? '#E6F7ED'
+        ? '#ECFDF5'
         : cell.tone === 'risk'
-          ? '#FDECEE'
+          ? '#FEF2F2'
           : cell.tone === 'gap'
-            ? '#FFF8F8'
-            : '#F5F8FC'
+            ? '#FFF7F7'
+            : '#F6FAFE'
       const border = cell.tone === 'positive'
-        ? '#2E844A'
+        ? '#45D08A'
         : cell.tone === 'risk' || cell.tone === 'gap'
-          ? '#BA0517'
-          : '#DCE5F2'
+          ? '#F43F5E'
+          : '#E2EBF5'
       const dash = cell.tone === 'gap' ? 'stroke-dasharray="6 4"' : ''
-      const pillColor = cell.tone === 'positive' ? '#2E844A' : cell.tone === 'risk' || cell.tone === 'gap' ? '#BA0517' : '#475569'
+      const pillColor = cell.tone === 'positive' ? '#059669' : cell.tone === 'risk' || cell.tone === 'gap' ? '#E11D48' : '#334155'
 
       const avatarsSvg = cell.initials.map((init, k) => {
-        const ax = cx + 32 + k * 38
-        const ay = ry + 38
+        const ax = cx + 34 + k * 38
+        const ay = ry + 45
         return `
-          <circle cx="${ax}" cy="${ay}" r="17" fill="${pillColor}"/>
-          <text x="${ax}" y="${ay + 5}" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(init)}</text>
+          <circle cx="${ax}" cy="${ay}" r="18" fill="${pillColor}"/>
+          <text x="${ax}" y="${ay + 5}" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="800">${esc(init)}</text>
         `
       }).join('')
 
       hmCellsSvg.push(`
-        <rect x="${cx}" y="${ry}" width="${hmCellW}" height="${hmCellH}" rx="12" fill="${bg}" stroke="${border}" stroke-width="${cell.tone === 'neutral' ? '1.2' : '2'}" ${dash}/>
-        ${avatarsSvg || `<text x="${cx + hmCellW / 2}" y="${ry + 42}" text-anchor="middle" fill="${cell.tone === 'gap' ? '#BA0517' : '#94A3B8'}" font-size="${cell.tone === 'gap' ? '12.5' : '18'}" font-weight="800" font-family="Segoe UI, sans-serif">${cell.tone === 'gap' ? 'UNTHREADED' : '·'}</text>`}
-        <text x="${cx + hmCellW / 2}" y="${ry + 78}" text-anchor="middle" fill="${pillColor}" font-size="12.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(cell.valueLabel)}</text>
+        <rect x="${cx}" y="${ry}" width="${hmCellW}" height="${hmCellH}" rx="16" fill="${bg}" stroke="${border}" stroke-width="${cell.tone === 'neutral' ? '1.2' : '2'}" ${dash}/>
+        ${avatarsSvg || `<text x="${cx + hmCellW / 2}" y="${ry + 48}" text-anchor="middle" fill="${cell.tone === 'gap' ? '#E11D48' : '#94A3B8'}" font-size="${cell.tone === 'gap' ? '12.5' : '18'}" font-weight="800">${cell.tone === 'gap' ? 'UNTHREADED' : '·'}</text>`}
+        <text x="${cx + hmCellW / 2}" y="${ry + 90}" text-anchor="middle" fill="${pillColor}" font-size="12.5" font-weight="800">${esc(cell.valueLabel)}</text>
       `)
     })
   })
 
-  const heatmapSvg = `<svg viewBox="0 0 658 342" width="100%" height="342" role="img" aria-label="Buying committee power by stance heatmap">
+  const heatmapSvg = `<svg viewBox="0 0 658 408" width="100%" height="408" role="img" aria-label="Buying committee power by stance heatmap">
     ${hmCellsSvg.join('')}
   </svg>`
 
-  // ============================================================================
-  // BESPOKE SVG 4: MUTUAL CLOSE PLAN SWIMLANE + MEDDICC 6-PILLAR SCORECARD
-  // ============================================================================
-  const closeSwimlaneSvg = `<svg viewBox="0 0 668 320" width="100%" height="320" role="img" aria-label="Mutual close plan milestone swimlane">
-    <line x1="274" y1="20" x2="652" y2="20" stroke="#DCE5F2" stroke-width="1.5"/>
-    <text x="12" y="16" fill="#64748B" font-size="11" font-weight="800" letter-spacing="0.06em" font-family="Segoe UI, sans-serif">SIGNATURE GATE &amp; OWNER</text>
-    <text x="278" y="15" fill="#64748B" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">T-28 DAYS</text>
-    <text x="462" y="15" text-anchor="middle" fill="#64748B" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">COMMERCIAL GATES</text>
-    <text x="650" y="15" text-anchor="end" fill="#032D60" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">CLOSE ${esc(anchorClose)}</text>
+  const closeSwimlaneSvg = `<svg viewBox="0 0 668 256" width="100%" height="256" role="img" aria-label="Mutual close plan milestone swimlane">
+    <line x1="274" y1="18" x2="652" y2="18" stroke="#E2EBF5" stroke-width="1.5"/>
+    <text x="12" y="14" fill="#64748B" font-size="10.5" font-weight="800" letter-spacing="0.06em">SIGNATURE GATE &amp; OWNER</text>
+    <text x="278" y="14" fill="#64748B" font-size="10" font-weight="700">T-28 DAYS</text>
+    <text x="650" y="14" text-anchor="end" fill="#0F172A" font-size="10.5" font-weight="800">CLOSE ${esc(anchorClose)}</text>
     ${closePlanGates.map((g, idx) => {
-      const gy = 30 + idx * 57
-      const barWidth = 152
+      const gy = 26 + idx * 45
+      const barWidth = 148
       const barStart = Math.min(646 - barWidth, 276 + idx * 54)
       const fill = g.status === 'Complete'
-        ? '#2E844A'
+        ? '#45D08A'
         : g.status === 'Critical Gate'
-          ? '#BA0517'
+          ? '#E11D48'
           : g.side === 'Us'
-            ? '#0176D3'
-            : g.side === 'Customer'
-              ? '#032D60'
-              : '#0F6CBD'
-      const sideBg = g.side === 'Us' ? '#E6F2FF' : g.side === 'Customer' ? '#EAEFF7' : '#E6F6F4'
-      const sideFg = g.side === 'Us' ? '#0176D3' : g.side === 'Customer' ? '#032D60' : '#0F6CBD'
-      const shortStep = g.step.length > 30 ? `${g.step.slice(0, 29)}…` : g.step
+            ? '#2274D4'
+            : '#1E2736'
+      const shortStep = g.step.length > 31 ? `${g.step.slice(0, 30)}…` : g.step
       return `
-        <rect x="6" y="${gy}" width="654" height="48" rx="10" fill="${idx % 2 === 0 ? '#F8FAFD' : '#FFFFFF'}" stroke="#E6ECF5" stroke-width="1"/>
-        <circle cx="25" cy="${gy + 24}" r="11.5" fill="${fill}"/>
-        <text x="25" y="${gy + 28}" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="800" font-family="Segoe UI, sans-serif">${g.gateNumber}</text>
-        <text x="44" y="${gy + 19}" fill="#032D60" font-size="12" font-weight="800" font-family="Segoe UI, sans-serif">${esc(shortStep)}</text>
-        <rect x="44" y="${gy + 26}" width="54" height="16" rx="8" fill="${sideBg}"/>
-        <text x="71" y="${gy + 37}" text-anchor="middle" fill="${sideFg}" font-size="9" font-weight="800" font-family="Segoe UI, sans-serif">${esc(g.side.toUpperCase())}</text>
-        <text x="105" y="${gy + 37}" fill="#526071" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(g.owner.slice(0, 22))}</text>
-        <rect x="276" y="${gy + 13}" width="370" height="22" rx="11" fill="#EDF2F8"/>
-        <rect x="${barStart}" y="${gy + 13}" width="${barWidth}" height="22" rx="11" fill="${fill}"/>
-        <text x="${barStart + barWidth / 2}" y="${gy + 28}" text-anchor="middle" fill="#FFFFFF" font-size="10" font-weight="800" font-family="Segoe UI, sans-serif">${esc(g.status.toUpperCase())} · ${esc(g.targetDate.slice(5))}</text>
+        <rect x="4" y="${gy}" width="656" height="39" rx="11" fill="${idx % 2 === 0 ? '#F7FAFE' : '#FFFFFF'}"/>
+        <circle cx="23" cy="${gy + 19.5}" r="11" fill="${fill}"/>
+        <text x="23" y="${gy + 23.5}" text-anchor="middle" fill="#FFFFFF" font-size="11" font-weight="800">${g.gateNumber}</text>
+        <text x="42" y="${gy + 16}" fill="#0F172A" font-size="11.5" font-weight="700">${esc(shortStep)}</text>
+        <text x="42" y="${gy + 30}" fill="#64748B" font-size="10" font-weight="600">${esc(g.side)} · ${esc(g.owner.slice(0, 22))}</text>
+        <rect x="276" y="${gy + 9}" width="370" height="20" rx="10" fill="#EDF3FA"/>
+        <rect x="${barStart}" y="${gy + 9}" width="${barWidth}" height="20" rx="10" fill="${fill}"/>
+        <text x="${barStart + barWidth / 2}" y="${gy + 23}" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="800">${esc(g.status.toUpperCase())} · ${esc(g.targetDate.slice(5))}</text>
       `
     }).join('')}
   </svg>`
 
-  const meddiccSvg = `<svg viewBox="0 0 448 258" width="100%" height="258" role="img" aria-label="MEDDICC readiness scorecard">
-    ${meddiccScorecard.map((m, idx) => {
-      const my = 8 + idx * 41
-      const bw = Math.max(12, Math.round((m.scorePct / 100) * 210))
-      const color = m.tone === 'strong' ? '#2E844A' : m.tone === 'gap' ? '#BA0517' : '#C86400'
-      return `
-        <rect x="4" y="${my}" width="26" height="26" rx="7" fill="${color}"/>
-        <text x="17" y="${my + 18}" text-anchor="middle" fill="#FFFFFF" font-size="13" font-weight="800" font-family="Segoe UI, sans-serif">${esc(m.code)}</text>
-        <text x="38" y="${my + 13}" fill="#032D60" font-size="12.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(m.label)}</text>
-        <text x="38" y="${my + 26}" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(m.evidence.slice(0, 28))}</text>
-        <rect x="196" y="${my + 7}" width="210" height="13" rx="6.5" fill="#EDF2F8"/>
-        <rect x="196" y="${my + 7}" width="${bw}" height="13" rx="6.5" fill="${color}"/>
-        <text x="442" y="${my + 18}" text-anchor="end" fill="${color}" font-size="13" font-weight="800" font-family="Segoe UI, sans-serif">${m.scorePct}%</text>
-      `
-    }).join('')}
-  </svg>`
-
-  // ============================================================================
-  // BESPOKE SVG 5: TOP OPPORTUNITIES PROBABILITY x DEAL-SIZE LOLLIPOP MATRIX
-  // ============================================================================
-  const oppMatrixItems = topDeals.slice(0, 6)
-  const maxOppVal = Math.max(1, ...oppMatrixItems.map(d => d.amountUsd))
-  const opportunitiesLollipopSvg = `<svg viewBox="0 0 668 334" width="100%" height="334" role="img" aria-label="Ranked opportunity size and probability lollipop chart">
-    ${oppMatrixItems.map((d, idx) => {
-      const oy = 12 + idx * 53
-      const trackStart = 236
-      const trackLen = 298
-      const barLen = Math.max(16, Math.round((d.amountUsd / maxOppVal) * trackLen))
-      const tipX = trackStart + barLen
-      const col = d.probability >= 75 ? '#2E844A' : d.probability >= 60 ? '#0176D3' : '#C86400'
-      const shortName = d.name.length > 29 ? `${d.name.slice(0, 28)}…` : d.name
-      const shortAcc = d.account.length > 22 ? `${d.account.slice(0, 21)}…` : d.account
-      return `
-        <rect x="4" y="${oy}" width="658" height="45" rx="9" fill="${idx % 2 === 0 ? '#F8FAFD' : '#FFFFFF'}" stroke="#E8EFF8"/>
-        <text x="14" y="${oy + 18}" fill="#032D60" font-size="12.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(shortName)}</text>
-        <text x="14" y="${oy + 34}" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(shortAcc)} · ${esc(d.closeDate)}</text>
-        <rect x="${trackStart}" y="${oy + 17}" width="${trackLen}" height="11" rx="5.5" fill="#E9F1FA"/>
-        <rect x="${trackStart}" y="${oy + 17}" width="${barLen}" height="11" rx="5.5" fill="${col}"/>
-        <circle cx="${tipX}" cy="${oy + 22.5}" r="14" fill="${col}" stroke="#FFFFFF" stroke-width="2"/>
-        <text x="${tipX}" y="${oy + 26.5}" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="800" font-family="Segoe UI, sans-serif">${d.probability}%</text>
-        <text x="650" y="${oy + 20}" text-anchor="end" fill="#032D60" font-size="14" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(d.amountUsd))}</text>
-        <text x="650" y="${oy + 35}" text-anchor="end" fill="${col}" font-size="10" font-weight="800" font-family="Segoe UI, sans-serif">${esc(d.stage.slice(0, 18))}</text>
-      `
-    }).join('')}
-  </svg>`
-
-  // ============================================================================
-  // BESPOKE SVG 6: SALES GROWTH TRAJECTORY (COHORT COLUMNS + CUMULATIVE CURVE)
-  // ============================================================================
-  const maxGrowthVal = Math.max(1, ...growthWaves.map(w => Math.max(w.grossUsd, w.cumulativeWeightedUsd))) * 1.15
-  const grTop = 30
-  const grBottom = 286
-  const grH = grBottom - grTop
-  const gyFor = (v: number) => Math.round(grBottom - (Math.max(0, v) / maxGrowthVal) * grH)
-  const grPoints = growthWaves.map((w, idx) => ({
-    cx: 96 + idx * 124,
-    cy: gyFor(w.cumulativeWeightedUsd),
-    ...w,
-  }))
-  const curveD = grPoints.map((pt, idx) => {
-    if (idx === 0) return `M ${pt.cx} ${pt.cy}`
-    const prev = grPoints[idx - 1]!
-    const midX = Math.round((prev.cx + pt.cx) / 2)
-    return `C ${midX} ${prev.cy}, ${midX} ${pt.cy}, ${pt.cx} ${pt.cy}`
-  }).join(' ')
-
-  const growthTrajectorySvg = `<svg viewBox="0 0 668 334" width="100%" height="334" role="img" aria-label="Sales growth close waves and cumulative trajectory">
-    ${[0, 0.33, 0.66, 1].map(f => {
-      const ly = Math.round(grBottom - f * grH)
-      return `<line x1="48" y1="${ly}" x2="652" y2="${ly}" stroke="#E6ECF5" stroke-width="1"/>
-              <text x="42" y="${ly + 4}" text-anchor="end" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(maxGrowthVal * f))}</text>`
-    }).join('')}
-    ${grPoints.map(pt => {
-      const gTop = gyFor(pt.grossUsd)
-      const wTop = gyFor(pt.weightedUsd)
-      return `
-        <rect x="${pt.cx - 30}" y="${gTop}" width="28" height="${Math.max(4, grBottom - gTop)}" rx="6" fill="#90C2F9"/>
-        <rect x="${pt.cx + 2}" y="${wTop}" width="28" height="${Math.max(4, grBottom - wTop)}" rx="6" fill="#0176D3"/>
-        <text x="${pt.cx}" y="${grBottom + 20}" text-anchor="middle" fill="#032D60" font-size="12" font-weight="800" font-family="Segoe UI, sans-serif">${esc(pt.period)}</text>
-        <text x="${pt.cx}" y="${grBottom + 35}" text-anchor="middle" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${pt.dealCount} deals · ${esc(fmtUsdShort(pt.grossUsd))}</text>
-      `
-    }).join('')}
-    <path d="${curveD}" fill="none" stroke="#2E844A" stroke-width="3.5" stroke-linecap="round"/>
-    ${grPoints.map(pt => `
-      <circle cx="${pt.cx}" cy="${pt.cy}" r="6" fill="#2E844A" stroke="#FFFFFF" stroke-width="2"/>
-      <rect x="${pt.cx - 34}" y="${Math.max(4, pt.cy - 25)}" width="68" height="17" rx="5" fill="#E6F7ED"/>
-      <text x="${pt.cx}" y="${Math.max(16, pt.cy - 13)}" text-anchor="middle" fill="#1E6B38" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(pt.cumulativeWeightedUsd))}</text>
-    `).join('')}
-    <line x1="48" y1="${grBottom}" x2="652" y2="${grBottom}" stroke="#CBD5E1" stroke-width="1.5"/>
-  </svg>`
-
-  // ============================================================================
-  // BESPOKE SVG 7: CUSTOMER CHURN, OVERDUE SLIPPAGE & RETENTION EXPOSURE RADAR
-  // ============================================================================
-  const protectedBookUsd = Math.max(0, totalPipelineUsd - overduePipelineUsd - unapprovedSlipRiskUsd)
-  const churnBands = [
-    { label: 'On-Schedule Protected Book', sub: 'Healthy future close dates', val: protectedBookUsd, col: '#2E844A' },
-    { label: 'Installed-Base Upgrades & Renewals', sub: `${installedBaseDealCount} existing customer expansions`, val: installedBaseRenewalUsd, col: '#0176D3' },
-    { label: 'Unapproved Gate / Slip Exposure', sub: 'High-value deals needing Deal Desk sign-off', val: unapprovedSlipRiskUsd, col: '#C86400' },
-    { label: 'Overdue Close-Date Slippage', sub: `${overdueDealCount} deals past CloseDate · Immediate churn risk`, val: overduePipelineUsd, col: '#BA0517' },
-  ]
-  const maxChurnBand = Math.max(1, totalPipelineUsd, ...churnBands.map(b => b.val))
-  const scatterItems = [...churnWatchlist]
-    .slice(0, 5)
-    .sort((a, b) => a.daysOverdue - b.daysOverdue)
-  const maxOverdueDays = Math.max(60, ...scatterItems.map(s => s.daysOverdue))
-
-  const churnRadarSvg = `<svg viewBox="0 0 668 334" width="100%" height="334" role="img" aria-label="Customer churn and overdue slippage exposure">
-    ${churnBands.map((b, idx) => {
-      const by = 8 + idx * 45
-      const bw = Math.max(10, Math.round((b.val / maxChurnBand) * 300))
-      return `
-        <text x="10" y="${by + 16}" fill="#032D60" font-size="12" font-weight="800" font-family="Segoe UI, sans-serif">${esc(b.label)}</text>
-        <text x="10" y="${by + 30}" fill="#64748B" font-size="10.5" font-weight="600" font-family="Segoe UI, sans-serif">${esc(b.sub)}</text>
-        <rect x="276" y="${by + 8}" width="300" height="18" rx="6" fill="#EDF3FA"/>
-        <rect x="276" y="${by + 8}" width="${bw}" height="18" rx="6" fill="${b.col}"/>
-        <text x="656" y="${by + 22}" text-anchor="end" fill="${b.col}" font-size="13.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(b.val))}</text>
-      `
-    }).join('')}
-    <line x1="10" y1="196" x2="658" y2="196" stroke="#DCE5F2" stroke-width="1.2"/>
-    <text x="10" y="214" fill="#032D60" font-size="11.5" font-weight="800" letter-spacing="0.06em" font-family="Segoe UI, sans-serif">SLIPPAGE &amp; RENEWAL SEVERITY TIMELINE (ORDERED BY OVERDUE AGE &amp; VALUE)</text>
-    <rect x="10" y="222" width="648" height="106" rx="12" fill="#F8FAFD" stroke="#E2E8F0"/>
-    <line x1="48" y1="266" x2="620" y2="266" stroke="#CBD5E1" stroke-width="1.5"/>
-    <text x="48" y="319" fill="#0176D3" font-size="10" font-weight="700" font-family="Segoe UI, sans-serif">Upcoming Renewal →</text>
-    <text x="334" y="319" text-anchor="middle" fill="#C86400" font-size="10" font-weight="700" font-family="Segoe UI, sans-serif">Moderate Slippage →</text>
-    <text x="620" y="319" text-anchor="end" fill="#BA0517" font-size="10" font-weight="800" font-family="Segoe UI, sans-serif">Severe Overdue (${maxOverdueDays}d+)</text>
-    ${scatterItems.map((item, idx) => {
-      const span = scatterItems.length > 1 ? 512 / (scatterItems.length - 1) : 0
-      const sx = scatterItems.length === 1 ? 334 : Math.round(78 + idx * span)
-      const sy = 266
-      const r = 19
-      const col = item.category === 'OVERDUE SLIP' ? '#BA0517' : item.category === 'RENEWAL / UPGRADE' ? '#0176D3' : '#C86400'
-      const shortAcc = item.account.length > 13 ? `${item.account.slice(0, 12)}…` : item.account
-      const agePill = item.daysOverdue > 0 ? `+${item.daysOverdue}d past` : 'On-Track'
-      return `
-        <circle cx="${sx}" cy="${sy}" r="${r}" fill="${col}" stroke="#FFFFFF" stroke-width="2.5"/>
-        <text x="${sx}" y="${sy - r - 6}" text-anchor="middle" fill="#032D60" font-size="10.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(shortAcc)}</text>
-        <text x="${sx}" y="${sy + 3.5}" text-anchor="middle" fill="#FFFFFF" font-size="8.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(fmtUsdShort(item.amountUsd))}</text>
-        <text x="${sx}" y="${sy + r + 13}" text-anchor="middle" fill="${col}" font-size="9.5" font-weight="800" font-family="Segoe UI, sans-serif">${esc(agePill)}</text>
-      `
-    }).join('')}
-  </svg>`
-
-  // ============================================================================
-  // INTERACTIVE 1280x720 COPILOTFORCE SLDS-2 COSMOS HTML STAGE
-  // ============================================================================
-  const badgeStyleByTone: Record<CopilotforceReportResult['statusTone'], string> = {
-    success: 'background:#E6F7ED;color:#1E6B38;border:1px solid #A3E0B8;',
-    warning: 'background:#FFF4E5;color:#9A4B00;border:1px solid #F7C98B;',
-    error: 'background:#FDECEE;color:#BA0517;border:1px solid #F5B3BC;',
-    info: 'background:#E6F2FF;color:#0176D3;border:1px solid #99CAFF;',
+  const titlesByReport: Record<CopilotforceReportType, { pageTitle: string; subtitle: string }> = {
+    'forecast-waterfall': { pageTitle: 'Sales Overview', subtitle: metaByReport['forecast-waterfall'].subtitle },
+    'pipeline-velocity': { pageTitle: 'Global Customer Footprint', subtitle: metaByReport['pipeline-velocity'].subtitle },
+    'churn-retention': { pageTitle: 'Renewal & Risk Radar', subtitle: metaByReport['churn-retention'].subtitle },
+    'opportunities-desk': { pageTitle: 'Deal Review & Priority Book', subtitle: metaByReport['opportunities-desk'].subtitle },
+    'sales-growth': { pageTitle: 'Revenue Growth & Work IQ', subtitle: metaByReport['sales-growth'].subtitle },
+    'stakeholder-map': { pageTitle: 'Buying Committee', subtitle: metaByReport['stakeholder-map'].subtitle },
+    'close-plan': { pageTitle: 'Close Plan & Call Follow-Up', subtitle: metaByReport['close-plan'].subtitle },
   }
 
-  const dealRowsHtml = topDeals.slice(0, 4).map((d, i) => {
-    const pillCss = d.riskBadge === 'COMMIT'
-      ? 'background:#E6F7ED;color:#1E6B38;'
-      : d.riskBadge === 'AT RISK'
-        ? 'background:#FDECEE;color:#BA0517;'
-        : 'background:#E6F2FF;color:#0176D3;'
-    return `
-      <div id="report-deal-${i}" style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:9px 12px;border-radius:10px;background:${i % 2 === 0 ? '#F8FAFD' : '#FFFFFF'};border:1px solid #E5ECF6;">
-        <div style="min-width:0;">
-          <div style="font-size:13.5px;font-weight:800;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.name)}</div>
-          <div style="font-size:11.5px;color:#526071;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.account)} · ${esc(d.closeDate)}</div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-size:15px;font-weight:800;color:#032D60;font-variant-numeric:tabular-nums;">${esc(fmtUsdShort(d.amountUsd))}</div>
-          <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:9.5px;font-weight:800;${pillCss}">${esc(d.riskBadge)} · ${d.probability}%</span>
-        </div>
-      </div>`
-  }).join('')
-
-  const repRowsHtml = repLeaderboard.slice(0, 3).map(r => {
-    const maxRep = Math.max(1, repLeaderboard[0]?.openUsd ?? 1)
-    const pct = Math.max(8, Math.round((r.openUsd / maxRep) * 100))
-    return `
-      <div style="display:grid;grid-template-columns:130px 1fr 78px;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #EDF2F8;">
-        <div style="font-size:12.5px;font-weight:700;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.owner)}</div>
-        <div style="height:10px;background:#EDF3FA;border-radius:999px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:#0176D3;border-radius:999px;"></div></div>
-        <div style="text-align:right;font-size:13px;font-weight:800;color:#032D60;font-variant-numeric:tabular-nums;">${esc(fmtUsdShort(r.openUsd))}</div>
-      </div>`
-  }).join('')
-
-  const stakeholderRowsHtml = stakeholders.slice(0, 4).map((s, i) => {
-    const badgeCss = s.stance === 'Supporter'
-      ? 'background:#E6F7ED;color:#1E6B38;'
-      : s.stance === 'Hygiene / Risk'
-        ? 'background:#FDECEE;color:#BA0517;'
-        : 'background:#EAEFF7;color:#334155;'
-    return `
-      <div id="report-stakeholder-${i}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:${i % 2 === 0 ? '#F8FAFD' : '#FFFFFF'};border:1px solid #E5ECF6;">
-        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <div style="width:34px;height:34px;border-radius:50%;background:#032D60;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex-shrink:0;">${esc(s.initials)}</div>
-          <div style="min-width:0;">
-            <div style="font-size:13.5px;font-weight:800;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(s.name)}</div>
-            <div style="font-size:11.5px;color:#526071;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(s.title)} · ${esc(s.power)}</div>
-          </div>
-        </div>
-        <span style="padding:3px 9px;border-radius:999px;font-size:10px;font-weight:800;flex-shrink:0;${badgeCss}">${esc(s.emailStatus === 'MISSING EMAIL' ? 'MISSING EMAIL' : s.stance.toUpperCase())}</span>
-      </div>`
-  }).join('')
-
-  const churnRowsHtml = churnWatchlist.slice(0, 4).map((c, i) => {
-    const pillCss = c.category === 'OVERDUE SLIP'
-      ? 'background:#FDECEE;color:#BA0517;'
-      : c.category === 'RENEWAL / UPGRADE'
-        ? 'background:#E6F2FF;color:#0176D3;'
-        : 'background:#FFF4E5;color:#9A4B00;'
-    return `
-      <div id="report-churn-${i}" style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:8px 12px;border-radius:10px;background:${i % 2 === 0 ? '#F8FAFD' : '#FFFFFF'};border:1px solid #E5ECF6;">
-        <div style="min-width:0;">
-          <div style="font-size:13px;font-weight:800;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.name)}</div>
-          <div style="font-size:11px;color:#526071;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.account)} · Close ${esc(c.closeDate)}${c.daysOverdue > 0 ? ` (${c.daysOverdue}d past)` : ''}</div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-size:14.5px;font-weight:800;color:#032D60;">${esc(fmtUsdShort(c.amountUsd))}</div>
-          <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:9px;font-weight:800;${pillCss}">${esc(c.category)}</span>
-        </div>
-      </div>`
-  }).join('')
-
-  const growthMotionRowsHtml = [
-    { label: 'New Logo & Strategic Acquisition', rightLabel: fmtUsdShort(newLogoPipelineUsd), pct: Math.round((newLogoPipelineUsd / Math.max(1, totalPipelineUsd)) * 100), col: '#032D60' },
-    { label: 'Installed-Base Customer Upgrades', rightLabel: fmtUsdShort(installedBaseRenewalUsd), pct: Math.round((installedBaseRenewalUsd / Math.max(1, totalPipelineUsd)) * 100), col: '#0176D3' },
-    ...topIndustries.slice(0, 2).map(([ind, cnt]) => {
-      const matchedUsd = dealsPool
-        .filter(d => industryByAccount.get(d.account.toLowerCase()) === ind)
-        .reduce((s, d) => s + d.amountUsd, 0)
-      const sharePct = Math.round((cnt / Math.max(1, activeAccountCount)) * 100)
-      return {
-        label: `Sector: ${ind} (${cnt} accts)`,
-        rightLabel: matchedUsd > 0 ? fmtUsdShort(matchedUsd) : `${sharePct}% of accounts`,
-        pct: matchedUsd > 0 ? Math.round((matchedUsd / Math.max(1, totalPipelineUsd)) * 100) : sharePct,
-        col: '#2E844A',
-      }
-    }),
-  ].map(row => {
-    const clampedPct = Math.max(8, Math.min(100, row.pct))
-    return `
-      <div style="padding:7px 0;border-bottom:1px solid #EDF2F8;">
-        <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;color:#032D60;margin-bottom:4px;">
-          <span>${esc(row.label)}</span>
-          <span>${esc(row.rightLabel)}</span>
-        </div>
-        <div style="height:8px;background:#EDF3FA;border-radius:999px;overflow:hidden;"><div style="width:${clampedPct}%;height:100%;background:${row.col};border-radius:999px;"></div></div>
-      </div>`
-  }).join('')
-
-  const previewHtml = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>${esc(activeMeta.title)}</title>
-<style>
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0;
-    width: 1280px;
-    height: 720px;
-    overflow: hidden;
-    background: #F3F6FB;
-    color: #032D60;
-    font-family: 'Segoe UI Variable Display', 'Segoe UI', -apple-system, system-ui, sans-serif;
-    font-variant-numeric: tabular-nums;
-  }
-  .cf-shell { width: 1280px; height: 720px; display: flex; flex-direction: column; padding: 18px 26px 20px; gap: 14px; }
-  .cf-topbar {
-    background: #FFFFFF;
-    border: 1px solid #DCE5F2;
-    border-radius: 16px;
-    padding: 12px 18px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    box-shadow: 0 2px 10px rgba(3, 45, 96, 0.05);
-  }
-  .cf-tabs { display: flex; gap: 3px; background: #EEF3FA; padding: 4px; border-radius: 999px; flex-shrink: 0; }
-  .cf-tab {
-    border: 0;
-    background: transparent;
-    color: #334E68;
-    font: 700 11px/1 'Segoe UI', sans-serif;
-    padding: 7px 9.5px;
-    border-radius: 999px;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .cf-tab[data-active="true"] { background: #032D60; color: #FFFFFF; box-shadow: 0 2px 6px rgba(3, 45, 96, 0.22); }
-  .cf-view { display: none; flex: 1; min-height: 0; flex-direction: column; gap: 12px; }
-  .cf-view[data-active="true"] { display: flex; }
-  .cf-card {
-    background: #FFFFFF;
-    border: 1px solid #DCE5F2;
-    border-radius: 16px;
-    padding: 14px 18px;
-    box-shadow: 0 2px 10px rgba(3, 45, 96, 0.04);
-  }
-  .cf-callout {
-    background: linear-gradient(90deg, #FFF9F2 0%, #FFFFFF 100%);
-    border: 1px solid #F5C489;
-    border-left: 5px solid #0176D3;
-    border-radius: 14px;
-    padding: 11px 15px;
-  }
-</style>
-</head>
-<body>
-  <div id="aria-stage-wrap" class="cf-shell">
-    <header class="cf-topbar">
-      <div style="min-width:0;">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
-          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2" y="2" width="9" height="9" rx="2" fill="#0176D3"/>
-            <rect x="13" y="2" width="9" height="9" rx="2" fill="#0F6CBD"/>
-            <rect x="2" y="13" width="9" height="9" rx="2" fill="#1B96FF"/>
-            <rect x="13" y="13" width="9" height="9" rx="2" fill="#032D60"/>
-          </svg>
-          <span style="font-size:11px;font-weight:800;letter-spacing:0.1em;color:#0176D3;">COPILOTFORCE · SALESFORCE HEADLESS 360 × WORK IQ</span>
-          <span style="padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:800;${badgeStyleByTone[statusTone]}">${esc(activeMeta.badge)}</span>
-        </div>
-        <h1 id="cf-headline" style="margin:0;font-size:20.5px;font-weight:800;letter-spacing:-0.02em;color:#032D60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(activeMeta.headline)}</h1>
-        <div id="cf-subtitle" style="font-size:12px;color:#526071;font-weight:600;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(activeMeta.subtitle)}</div>
-      </div>
-
-      <nav class="cf-tabs" aria-label="Copilotforce Report Views">
-        ${COPILOTFORCE_REPORT_PRESETS.map(p => `
-          <button
-            type="button"
-            id="report-tab-${p.id}"
-            class="cf-tab"
-            data-target="${p.id}"
-            data-active="${p.id === params.activeReport ? 'true' : 'false'}"
-          >${esc(p.shortTab)}</button>
-        `).join('')}
-      </nav>
-    </header>
-
-    <!-- VIEW 1: FORECAST & QUOTA WATERFALL -->
-    <section id="view-forecast-waterfall" class="cf-view" data-active="${params.activeReport === 'forecast-waterfall' ? 'true' : 'false'}">
-      <div class="cf-card" style="padding:10px 16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">
-          <span style="font-size:11.5px;font-weight:800;letter-spacing:0.08em;color:#0176D3;">QUOTA ATTAINMENT METER · COMMIT &amp; WEIGHTED COVERAGE</span>
-          <span style="font-size:12px;font-weight:800;color:#032D60;">Won QTD ${esc(fmtUsdShort(closedWonQtdUsd))} (${closedWonCount}) · Win Rate ${winRatePct}%</span>
-        </div>
-        ${bulletMeterSvg}
-      </div>
-
-      <div style="display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;">
-        <div id="viz-waterfall" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">FORECAST BRIDGE WATERFALL · QTD WON TO NET LANDING</span>
-            <span style="font-size:11.5px;font-weight:700;color:#64748B;">Live Salesforce MCP</span>
-          </div>
-          ${waterfallChartSvg}
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
-          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;gap:7px;overflow:hidden;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">PRIORITY SWING OPPORTUNITIES</span>
-              <span style="font-size:11px;font-weight:700;color:#0176D3;">${opportunityCount} Open</span>
-            </div>
-            ${dealRowsHtml || '<div style="font-size:13px;color:#64748B;">No open opportunities returned.</div>'}
-          </div>
-          <div id="callout-primary" class="cf-callout">
-            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['forecast-waterfall'].calloutTitle)}</div>
-            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['forecast-waterfall'].calloutBody)}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 2: PIPELINE VELOCITY & PORTFOLIO MIX -->
-    <section id="view-pipeline-velocity" class="cf-view" data-active="${params.activeReport === 'pipeline-velocity' ? 'true' : 'false'}">
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
-        <div class="cf-card" style="padding:11px 16px;">
-          <div style="font-size:11px;font-weight:800;color:#64748B;letter-spacing:0.07em;">OPEN PIPELINE</div>
-          <div style="font-size:34px;font-weight:800;color:#032D60;line-height:1.12;">${esc(fmtUsdShort(totalPipelineUsd))}</div>
-          <div style="font-size:11.5px;font-weight:700;color:#0176D3;">${opportunityCount} active opportunities</div>
-        </div>
-        <div class="cf-card" style="padding:11px 16px;">
-          <div style="font-size:11px;font-weight:800;color:#64748B;letter-spacing:0.07em;">WEIGHTED EXPECTED</div>
-          <div style="font-size:34px;font-weight:800;color:#0176D3;line-height:1.12;">${esc(fmtUsdShort(weightedPipelineUsd))}</div>
-          <div style="font-size:11.5px;font-weight:700;color:#2E844A;">${totalPipelineUsd > 0 ? Math.round((weightedPipelineUsd / totalPipelineUsd) * 100) : 0}% probability-adjusted</div>
-        </div>
-        <div class="cf-card" style="padding:11px 16px;">
-          <div style="font-size:11px;font-weight:800;color:#64748B;letter-spacing:0.07em;">AVG DEAL SIZE</div>
-          <div style="font-size:34px;font-weight:800;color:#032D60;line-height:1.12;">${esc(fmtUsdShort(avgDealSizeUsd))}</div>
-          <div style="font-size:11.5px;font-weight:700;color:#526071;">${stages.length} active CRM stages</div>
-        </div>
-        <div class="cf-card" style="padding:11px 16px;">
-          <div style="font-size:11px;font-weight:800;color:#64748B;letter-spacing:0.07em;">${winRatePct > 0 ? 'ORG WIN RATE &amp; LEADS' : 'WEIGHTED YIELD &amp; LEADS'}</div>
-          <div style="font-size:34px;font-weight:800;color:#2E844A;line-height:1.12;">${effectiveConversionPct}%</div>
-          <div style="font-size:11.5px;font-weight:700;color:#526071;">${recentLeadCount} inbound leads queued</div>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1.38fr 1fr;gap:14px;flex:1;min-height:0;">
-        <div id="viz-funnel" class="cf-card" style="display:flex;flex-direction:column;gap:8px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">STAGE CONVERSION FUNNEL · TOTAL BOOK (BLUE) VS WEIGHTED (NAVY)</span>
-            <span style="font-size:11px;font-weight:700;color:#0176D3;">Sorted by stage</span>
-          </div>
-          ${stageFunnelSvg}
-        </div>
-
-        <div id="viz-donut" class="cf-card" style="display:flex;flex-direction:column;justify-content:space-between;">
-          <div>
-            <div style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;margin-bottom:4px;">PORTFOLIO MATURITY MIX</div>
-            ${donutSvg}
-          </div>
-          <div style="border-top:1px solid #E6ECF5;padding-top:8px;">
-            <div style="font-size:11px;font-weight:800;letter-spacing:0.07em;color:#64748B;margin-bottom:4px;">REP / OWNER BOOK LEADERBOARD</div>
-            ${repRowsHtml || '<div style="font-size:12px;color:#64748B;">No rep breakdown available.</div>'}
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 2B: DEEP OPPORTUNITIES & DEAL DESK INSPECTOR -->
-    <section id="view-opportunities-desk" class="cf-view" data-active="${params.activeReport === 'opportunities-desk' ? 'true' : 'false'}">
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">OPEN OPPORTUNITIES</div>
-          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${opportunityCount} Deals</div>
-          <div style="font-size:11px;font-weight:700;color:#0176D3;">${esc(fmtUsdShort(totalPipelineUsd))} total book</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">HIGH-PROBABILITY (≥75%)</div>
-          <div style="font-size:30px;font-weight:800;color:#2E844A;line-height:1.15;">${esc(fmtUsdShort(highProbUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${highProbDeals.length} commit-ready deals</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">MEGA-DEALS (≥$1M)</div>
-          <div style="font-size:30px;font-weight:800;color:#0176D3;line-height:1.15;">${megaDeals.length} Deals</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${esc(fmtUsdShort(megaDealsUsd))} combined</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">AVG OPPORTUNITY</div>
-          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${esc(fmtUsdShort(avgDealSizeUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">Deal Desk: ${esc(dealDeskStatus)}</div>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;">
-        <div id="viz-opportunities" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">RANKED TOP OPPORTUNITIES · DEAL SIZE × CLOSE PROBABILITY</span>
-            <span style="font-size:11px;font-weight:700;color:#0176D3;">Live Deal Inspector</span>
-          </div>
-          ${opportunitiesLollipopSvg}
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
-          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;gap:7px;overflow:hidden;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">COMMERCIAL GATES &amp; SWING ROSTER</span>
-              <span style="font-size:11px;font-weight:700;color:#2E844A;">Compliance: ${esc(complianceSummary)}</span>
-            </div>
-            ${dealRowsHtml}
-          </div>
-          <div class="cf-callout">
-            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['opportunities-desk'].calloutTitle)}</div>
-            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['opportunities-desk'].calloutBody)}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 2C: SALES GROWTH TRAJECTORY & CLOSE WAVES -->
-    <section id="view-sales-growth" class="cf-view" data-active="${params.activeReport === 'sales-growth' ? 'true' : 'false'}">
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">FORWARD GROWTH WAVE</div>
-          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${esc(fmtUsdShort(forwardWaveUsd > 0 ? forwardWaveUsd : totalPipelineUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#2E844A;">Upcoming quarterly expansion</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">NEW LOGO ACQUISITION</div>
-          <div style="font-size:30px;font-weight:800;color:#0176D3;line-height:1.15;">${esc(fmtUsdShort(newLogoPipelineUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${activeAccountCount} active enterprise accounts</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">INSTALLED-BASE UPSELL</div>
-          <div style="font-size:30px;font-weight:800;color:#2E844A;line-height:1.15;">${esc(fmtUsdShort(installedBaseRenewalUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${installedBaseDealCount} upgrade / expansion deals</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">${winRatePct > 0 ? 'WIN RATE &amp; INBOUND' : 'WEIGHTED YIELD &amp; INBOUND'}</div>
-          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${effectiveConversionPct}%</div>
-          <div style="font-size:11px;font-weight:700;color:#0176D3;">${recentLeadCount} recent leads feeding funnel</div>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;">
-        <div id="viz-growth" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">COHORT GROSS / WEIGHTED BARS &amp; CUMULATIVE GROWTH TRAJECTORY</span>
-            <span style="font-size:11px;font-weight:700;color:#2E844A;">Emerald = Cumulative Weighted</span>
-          </div>
-          ${growthTrajectorySvg}
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
-          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
-            <div style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;margin-bottom:4px;">GROWTH DRIVERS BY MOTION &amp; SECTOR</div>
-            <div style="display:flex;flex-direction:column;gap:4px;flex:1;">${growthMotionRowsHtml}</div>
-          </div>
-          <div class="cf-callout">
-            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['sales-growth'].calloutTitle)}</div>
-            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['sales-growth'].calloutBody)}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 2D: CUSTOMER CHURN, OVERDUE SLIPPAGE & RETENTION RADAR -->
-    <section id="view-churn-retention" class="cf-view" data-active="${params.activeReport === 'churn-retention' ? 'true' : 'false'}">
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">OVERDUE / SLIPPED RISK</div>
-          <div style="font-size:30px;font-weight:800;color:${overdueDealCount > 0 ? '#BA0517' : '#2E844A'};line-height:1.15;">${esc(fmtUsdShort(overduePipelineUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${overdueDealCount} deals past target CloseDate</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">INSTALLED-BASE RENEWALS</div>
-          <div style="font-size:30px;font-weight:800;color:#0176D3;line-height:1.15;">${esc(fmtUsdShort(installedBaseRenewalUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${installedBaseDealCount} customer upgrade / refresh deals</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">ON-SCHEDULE BOOK HEALTH</div>
-          <div style="font-size:30px;font-weight:800;color:${retentionHealthPct >= 88 ? '#2E844A' : '#C86400'};line-height:1.15;">${retentionHealthPct}%</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${esc(fmtUsdShort(protectedBookUsd))} protected on-time</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">ACCOUNTS MONITORED</div>
-          <div style="font-size:30px;font-weight:800;color:#032D60;line-height:1.15;">${activeAccountCount}</div>
-          <div style="font-size:11px;font-weight:700;color:${accountHealth.toLowerCase() === 'amber' ? '#C86400' : '#2E844A'};">Focus Health: ${esc(accountHealth)}</div>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1.42fr 1fr;gap:14px;flex:1;min-height:0;">
-        <div id="viz-churn" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">CHURN, SLIPPAGE &amp; RETENTION EXPOSURE RADAR</span>
-            <span style="font-size:11px;font-weight:800;color:#BA0517;">Crimson = Overdue CloseDate</span>
-          </div>
-          ${churnRadarSvg}
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
-          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;gap:7px;overflow:hidden;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">PRIORITY CHURN &amp; SLIPPAGE WATCHLIST</span>
-              <span style="font-size:11px;font-weight:700;color:#BA0517;">${churnWatchlist.length} Flagged</span>
-            </div>
-            ${churnRowsHtml || '<div style="font-size:13px;color:#64748B;">Zero overdue or at-risk renewal items flagged.</div>'}
-          </div>
-          <div class="cf-callout">
-            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['churn-retention'].calloutTitle)}</div>
-            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['churn-retention'].calloutBody)}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 3: BUYING COMMITTEE POWER x STANCE HEATMAP -->
-    <section id="view-stakeholder-map" class="cf-view" data-active="${params.activeReport === 'stakeholder-map' ? 'true' : 'false'}">
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">MAPPED COMMITTEE</div>
-          <div style="font-size:28px;font-weight:800;color:#032D60;line-height:1.15;">${stakeholders.length} Contacts</div>
-          <div style="font-size:11px;font-weight:700;color:#0176D3;">${esc(accountFocus)}</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">C-SUITE / HIGH POWER</div>
-          <div style="font-size:28px;font-weight:800;color:#032D60;line-height:1.15;">${stakeholders.filter(s => s.power === 'High power').length} Execs</div>
-          <div style="font-size:11px;font-weight:700;color:${hasHighPowerSupporter ? '#2E844A' : '#BA0517'};">${hasHighPowerSupporter ? 'Mobilized sponsor verified' : 'Unthreaded buyer gap'}</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">REACHABILITY GAPS</div>
-          <div style="font-size:28px;font-weight:800;color:${hasMissingEmail ? '#BA0517' : '#2E844A'};line-height:1.15;">${stakeholders.filter(s => s.emailStatus === 'MISSING EMAIL').length} Missing</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">Corporate email check</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">ACCOUNT HEALTH</div>
-          <div style="font-size:28px;font-weight:800;color:${accountHealth.toLowerCase() === 'amber' ? '#C86400' : '#2E844A'};line-height:1.15;">${esc(accountHealth)}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${esc(accountIndustry)}</div>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1.32fr 1fr;gap:14px;flex:1;min-height:0;">
-        <div id="viz-heatmap" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">BUYING COMMITTEE POWER × SUPPORT MATRIX</span>
-            <span style="font-size:11.5px;font-weight:700;color:#2E844A;">Top-Right = Mobilized Buyer</span>
-          </div>
-          ${heatmapSvg}
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
-          <div class="cf-card" style="flex:1;display:flex;flex-direction:column;gap:7px;overflow:hidden;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">STAKEHOLDER COVERAGE ROSTER</span>
-              <span style="font-size:11px;font-weight:700;color:#0176D3;">${stakeholders.length} Linked</span>
-            </div>
-            ${stakeholderRowsHtml || '<div style="font-size:13px;color:#64748B;">No verified contacts linked to this account yet.</div>'}
-          </div>
-          <div id="callout-stakeholder" class="cf-callout">
-            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['stakeholder-map'].calloutTitle)}</div>
-            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['stakeholder-map'].calloutBody)}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 4: MUTUAL CLOSE PLAN & MEDDICC DEAL HEALTH -->
-    <section id="view-close-plan" class="cf-view" data-active="${params.activeReport === 'close-plan' ? 'true' : 'false'}">
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;">
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">DEAL SCOPE</div>
-          <div style="font-size:28px;font-weight:800;color:#032D60;line-height:1.15;">${esc(fmtUsdShort(leadDeal?.amountUsd ?? totalPipelineUsd))}</div>
-          <div style="font-size:11px;font-weight:700;color:#0176D3;">${esc(leadDeal?.stage ?? 'Open Stage')}</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">TARGET SIGNATURE</div>
-          <div style="font-size:28px;font-weight:800;color:#032D60;line-height:1.15;">${esc(anchorClose)}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;">${closePlanGates.filter(g => g.status === 'Complete').length} of ${closePlanGates.length} gates complete</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">DEAL DESK GATE</div>
-          <div style="font-size:24px;font-weight:800;color:${dealDeskUnapproved ? '#BA0517' : '#2E844A'};line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${dealDeskUnapproved ? 'Action Needed' : 'Approved'}</div>
-          <div style="font-size:11px;font-weight:700;color:#526071;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(dealDeskStatus)}</div>
-        </div>
-        <div class="cf-card" style="padding:10px 15px;">
-          <div style="font-size:10.5px;font-weight:800;color:#64748B;letter-spacing:0.07em;">MEDDICC COMPOSITE</div>
-          <div style="font-size:28px;font-weight:800;color:#0176D3;line-height:1.15;">${Math.round(meddiccScorecard.reduce((s, m) => s + m.scorePct, 0) / meddiccScorecard.length)}%</div>
-          <div style="font-size:11px;font-weight:700;color:#2E844A;">Compliance: ${esc(complianceSummary)}</div>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1.38fr 1fr;gap:14px;flex:1;min-height:0;">
-        <div id="viz-closeplan" class="cf-card" style="display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">DATED PATH-TO-SIGNATURE SWIMLANE</span>
-            <span style="font-size:11.5px;font-weight:800;color:${dealDeskUnapproved ? '#BA0517' : '#2E844A'};">${esc(dealDeskStatus)}</span>
-          </div>
-          ${closeSwimlaneSvg}
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;">
-          <div id="viz-meddicc" class="cf-card" style="flex:1;display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:12px;font-weight:800;letter-spacing:0.07em;color:#032D60;">MEDDICC QUALIFICATION SCORECARD</span>
-              <span style="font-size:11.5px;font-weight:800;color:#0176D3;">6 Pillars</span>
-            </div>
-            ${meddiccSvg}
-          </div>
-          <div id="callout-closeplan" class="cf-callout">
-            <div style="font-size:12.5px;font-weight:800;color:#032D60;margin-bottom:3px;">${esc(metaByReport['close-plan'].calloutTitle)}</div>
-            <div style="font-size:11.5px;color:#334E68;font-weight:600;">${esc(metaByReport['close-plan'].calloutBody)}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-  </div>
-
-  <script>
-    (function () {
-      var metas = ${JSON.stringify(metaByReport).replace(/</g, '\\u003c')};
-      var tabs = document.querySelectorAll('.cf-tab');
-      for (var i = 0; i < tabs.length; i++) {
-        tabs[i].addEventListener('click', function () {
-          var target = this.getAttribute('data-target');
-          if (!target) return;
-          for (var j = 0; j < tabs.length; j++) {
-            tabs[j].setAttribute('data-active', tabs[j].getAttribute('data-target') === target ? 'true' : 'false');
-          }
-          var views = document.querySelectorAll('.cf-view');
-          for (var k = 0; k < views.length; k++) {
-            views[k].setAttribute('data-active', views[k].id === 'view-' + target ? 'true' : 'false');
-          }
-          var m = metas[target];
-          if (m) {
-            var h = document.getElementById('cf-headline');
-            var s = document.getElementById('cf-subtitle');
-            if (h) h.textContent = m.headline;
-            if (s) s.textContent = m.subtitle;
-          }
-        });
-      }
-    })();
-  </script>
-</body>
-</html>`
+  const previewHtml = buildExecutiveBentoStageHtml({
+    activeReport: params.activeReport,
+    tabs: COPILOTFORCE_REPORT_PRESETS.map(p => ({ id: p.id, shortTab: p.shortTab })),
+    titlesByReport,
+    totalPipelineUsd,
+    weightedPipelineUsd,
+    riskAdjustedLandingUsd,
+    quotaTargetUsd,
+    attainmentPct,
+    avgDealSizeUsd,
+    effectiveConversionPct,
+    opportunityCount,
+    activeAccountCount,
+    recentLeadCount,
+    overduePipelineUsd,
+    overdueDealCount,
+    installedBaseRenewalUsd,
+    installedBaseDealCount,
+    newLogoPipelineUsd,
+    retentionHealthPct,
+    forwardWaveUsd,
+    accountFocus,
+    accountIndustry,
+    accountHealth,
+    dealDeskStatus,
+    complianceSummary,
+    stages,
+    growthWaves,
+    topDeals,
+    regionalHubs,
+    industrySlices,
+    radarDeals,
+    stakeholders,
+    heatmapSvg,
+    closeSwimlaneSvg,
+    meddiccPillars: meddiccScorecard,
+    uncapturedWorkIqGap,
+    refDateIso,
+  })
 
   // Official Hydrated Copilotforce Native Mosaic `widgetDefinition` Envelope (`tile/widget`)
   const widgetDefinition: Record<string, unknown> = {
@@ -2222,6 +1501,7 @@ export function synthesizeCopilotforceReportPack(params: {
     heatmapCells,
     closePlanGates,
     meddiccScorecard,
+    uncapturedWorkIqGap,
     calloutTitle: activeMeta.calloutTitle,
     calloutBody: activeMeta.calloutBody,
     suggestedUpdates,

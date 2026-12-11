@@ -565,6 +565,33 @@ public sealed class EdgeDesktopSession : IAsyncDisposable
         }
     }
 
+    public async Task<JsonNode?> EvaluateStageScriptAsync(
+        string expression,
+        string? telemetryLabel,
+        CancellationToken cancellationToken)
+    {
+        await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            JsonNode? res = await EvaluateJsonCoreAsync(expression, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(telemetryLabel))
+            {
+                _lastInputTelemetry = telemetryLabel.Trim();
+            }
+
+            await InjectCursorOverlayCoreAsync(_cursorX, _cursorY, true, cancellationToken).ConfigureAwait(false);
+            await CaptureScreenshotCoreAsync(cancellationToken).ConfigureAwait(false);
+            RecordSnapshotCore($"{_title} — {_lastInputTelemetry}", _mode);
+            Interlocked.Increment(ref _actionCount);
+            return res;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<(int X, int Y, string Matched)> PointToSelectorOrPointAsync(string? selector, int? x, int? y, CancellationToken cancellationToken)
     {
         await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
@@ -625,11 +652,54 @@ public sealed class EdgeDesktopSession : IAsyncDisposable
                 $$"""
                 (() => {
                   const q = {{escapedSel}};
-                  const findEl = (sel) => {
+                  const findVisible = (sel) => {
                     try {
-                      const d = document.querySelector(sel);
-                      if (d && d.getBoundingClientRect().width > 0) return d;
+                      const matches = Array.from(document.querySelectorAll(sel));
+                      const vis = matches.find(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 4 && r.height > 4;
+                      });
+                      if (vis) return vis;
                     } catch {}
+                    return null;
+                  };
+                  const findEl = (sel) => {
+                    const direct = findVisible(sel);
+                    if (direct) return direct;
+                    const key = (sel || '').trim().toLowerCase().replace(/^[#.]/, '').replace(/[\s-]+/g, '_');
+                    const semantic = {
+                      'hero_kpis': '.bento-hero',
+                      'hero': '.bento-hero',
+                      'kpi_tower': '.bento-hero',
+                      'sales_trends': '#viz-waterfall',
+                      'trends': '#viz-waterfall',
+                      'area_chart': '#viz-waterfall',
+                      'world_map': '#bento-world-map-svg',
+                      'map': '#bento-world-map-svg',
+                      'uk_hub': '#map-hub-uk',
+                      'us_hub': '#map-hub-us',
+                      'eu_hub': '#map-hub-eu',
+                      'apac_hub': '#map-hub-apac',
+                      'renewal_radar': '#bento-renewal-radar-svg',
+                      'radar': '#bento-renewal-radar-svg',
+                      'region_donut': '.bento-donut',
+                      'donut': '.bento-donut',
+                      'stage_bars': '.bento-bars',
+                      'stages': '.bento-bars',
+                      'conversion_rate': '.bento-rate-card',
+                      'quota': '.bento-rate-card',
+                      'insights': '.bento-insights',
+                      'signals': '.bento-insights',
+                      'meddicc': '#viz-meddicc',
+                      'close_swimlane': '#viz-closeplan',
+                      'cowork_card': '#cowork-status-card',
+                      'workiq_gap': '#workiq-gap-card',
+                      'workiq_insight': '#insight-workiq-gap'
+                    };
+                    if (semantic[key]) {
+                      const mapped = findVisible(semantic[key]);
+                      if (mapped) return mapped;
+                    }
                     const aliases = {
                       '#cmp-snapdragon': ['snapdragon', 'battery', 'copilot+'],
                       '#cmp-intel-ultra': ['intel', 'performance', 'npu', 'processor'],
@@ -638,11 +708,11 @@ public sealed class EdgeDesktopSession : IAsyncDisposable
                       '#stage-enterprise-quote': ['buy now', 'see options', 'configure', 'shop']
                     };
                     const terms = aliases[sel] || [sel.replace(/^[#.]/, '').replace(/[-_]/g, ' ')];
-                    const nodes = Array.from(document.querySelectorAll('h1, h2, h3, a, button, [role="tab"], [role="button"], p, li'));
+                    const nodes = Array.from(document.querySelectorAll('h1, h2, h3, a, button, [role="tab"], [role="button"], p, li, span, div'));
                     for (const t of terms) {
-                      if (t.startsWith('#')) {
-                        const byId = document.querySelector(t);
-                        if (byId && byId.getBoundingClientRect().width > 0) return byId;
+                      if (t.startsWith('#') || t.startsWith('.')) {
+                        const bySel = findVisible(t);
+                        if (bySel) return bySel;
                         continue;
                       }
                       const needle = t.toLowerCase();
@@ -712,34 +782,37 @@ public sealed class EdgeDesktopSession : IAsyncDisposable
             int pillY = by > 54 ? by - 40 : Math.Min(668, by + bh + 10);
             if (pillX < 280 && pillY > 520) pillX = 284;
 
+            string strokeColor = mode == "redline" ? "#10B981" : (mode == "spotlight" ? "#2274D4" : "#2274D4");
+            string fillTint = mode == "redline" ? "rgba(16,185,129,0.08)" : "rgba(34,116,212,0.06)";
+
             StringBuilder svg = new();
             svg.Append("<svg width='1280' height='720' viewBox='0 0 1280 720' fill='none' xmlns='http://www.w3.org/2000/svg' style='position:absolute;inset:0;'>");
             if (mode == "spotlight")
             {
-                svg.Append($"<defs><mask id='aria-spot-mask'><rect width='1280' height='720' fill='white'/><rect x='{bx}' y='{by}' width='{bw}' height='{bh}' rx='12' fill='black'/></mask></defs>");
-                svg.Append("<rect width='1280' height='720' fill='rgba(9,9,11,0.62)' mask='url(#aria-spot-mask)'/>");
+                svg.Append($"<defs><mask id='aria-spot-mask'><rect width='1280' height='720' fill='white'/><rect x='{bx}' y='{by}' width='{bw}' height='{bh}' rx='16' fill='black'/></mask></defs>");
+                svg.Append("<rect width='1280' height='720' fill='rgba(15,23,42,0.44)' mask='url(#aria-spot-mask)'/>");
             }
 
-            svg.Append($"<rect x='{bx}' y='{by}' width='{bw}' height='{bh}' rx='10' stroke='#E52521' stroke-width='2.5' stroke-dasharray='{(mode == "redline" ? "6 4" : "none")}' fill='rgba(229,37,33,0.06)'/>");
-            // Corner precision ticks
-            int cLen = 12;
-            svg.Append($"<path d='M{bx} {by + cLen}V{by}H{bx + cLen} M{bx + bw - cLen} {by}H{bx + bw}V{by + cLen} M{bx} {by + bh - cLen}V{by + bh}H{bx + cLen} M{bx + bw - cLen} {by + bh}H{bx + bw}V{by + bh - cLen}' stroke='#FAFAFA' stroke-width='2'/>");
-            svg.Append($"<line x1='{cx}' y1='{(pillY < by ? by : by + bh)}' x2='{pillX + 24}' y2='{(pillY < by ? pillY + 30 : pillY)}' stroke='#E52521' stroke-width='1.8' stroke-dasharray='3 3'/>");
+            svg.Append($"<rect x='{bx}' y='{by}' width='{bw}' height='{bh}' rx='16' stroke='{strokeColor}' stroke-width='2.6' stroke-dasharray='{(mode == "redline" ? "7 4" : "none")}' fill='{fillTint}'/>");
+            int cLen = 14;
+            svg.Append($"<path d='M{bx} {by + cLen}V{by}H{bx + cLen} M{bx + bw - cLen} {by}H{bx + bw}V{by + cLen} M{bx} {by + bh - cLen}V{by + bh}H{bx + cLen} M{bx + bw - cLen} {by + bh}H{bx + bw}V{by + bh - cLen}' stroke='#3CCB7F' stroke-width='2.4' stroke-linecap='round'/>");
+            svg.Append($"<line x1='{cx}' y1='{(pillY < by ? by : by + bh)}' x2='{pillX + 28}' y2='{(pillY < by ? pillY + 32 : pillY)}' stroke='{strokeColor}' stroke-width='1.8' stroke-dasharray='3 3'/>");
             svg.Append("</svg>");
 
             string redlineHtml = mode == "redline" && safeSecondary.Length > 0
-                ? $"<span style='text-decoration:line-through;color:#FCA5A5;margin-right:8px;font-weight:600;'>{Esc(safeSecondary)}</span><span style='color:#FAFAFA;font-weight:800;'>→ {Esc(safeBadge)}</span>"
-                : $"<span style='color:#FAFAFA;font-weight:700;'>{Esc(safeBadge)}</span>" + (safeSecondary.Length > 0 ? $"<span style='color:#A1A1AA;margin-left:8px;font-weight:500;'>· {Esc(safeSecondary)}</span>" : string.Empty);
+                ? $"<span style='text-decoration:line-through;color:#94A3B8;margin-right:8px;font-weight:600;'>{Esc(safeSecondary)}</span><span style='color:#6EE7B7;font-weight:800;'>→ {Esc(safeBadge)}</span>"
+                : $"<span style='color:#FAFAFA;font-weight:700;'>{Esc(safeBadge)}</span>" + (safeSecondary.Length > 0 ? $"<span style='color:#94A3B8;margin-left:8px;font-weight:500;'>· {Esc(safeSecondary)}</span>" : string.Empty);
 
             string tagPrefix = mode switch
             {
                 "spotlight" => "SPOTLIGHT",
                 "zoom" => "OPTICAL ZOOM",
-                "redline" => "LIVE REDLINE",
+                "redline" => "LIVE DELTA",
                 _ => "ARIA FOCUS",
             };
+            string tagBg = mode == "redline" ? "#10B981" : "#2274D4";
 
-            string pillHtml = $"<div style='position:absolute;left:{pillX}px;top:{pillY}px;background:#09090B;border:1.5px solid #E52521;border-radius:6px;padding:7px 12px;font:600 12px/1.2 \"Segoe UI\",monospace;display:flex;align-items:center;gap:8px;box-shadow:0 8px 20px rgba(0,0,0,0.45);max-width:440px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'><span style='display:inline-flex;gap:3px;align-items:center;background:#E52521;color:#FAFAFA;padding:2px 6px;border-radius:3px;font-size:10px;letter-spacing:0.08em;font-weight:800;'>{tagPrefix}</span>{redlineHtml}</div>";
+            string pillHtml = $"<div style='position:absolute;left:{pillX}px;top:{pillY}px;background:#18202C;border:1.5px solid {strokeColor};border-radius:10px;padding:7px 13px;font:600 12px/1.2 \"Segoe UI\",system-ui,sans-serif;display:flex;align-items:center;gap:8px;box-shadow:0 12px 28px rgba(15,23,42,0.34);max-width:460px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'><span style='display:inline-flex;gap:3px;align-items:center;background:{tagBg};color:#FFFFFF;padding:2px 7px;border-radius:6px;font-size:10px;letter-spacing:0.06em;font-weight:800;'>{tagPrefix}</span>{redlineHtml}</div>";
 
             string fullLayer = svg.ToString() + pillHtml;
             string escapedLayer = JsonSerializer.Serialize(fullLayer);
@@ -949,11 +1022,52 @@ public sealed class EdgeDesktopSession : IAsyncDisposable
                 $$"""
                 (() => {
                   const q = {{escaped}};
-                  const findEl = (sel) => {
+                  const findVisible = (sel) => {
                     try {
-                      const d = document.querySelector(sel);
-                      if (d && d.getBoundingClientRect().width > 0) return d;
+                      const matches = Array.from(document.querySelectorAll(sel));
+                      const vis = matches.find(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 4 && r.height > 4;
+                      });
+                      if (vis) return vis;
                     } catch {}
+                    return null;
+                  };
+                  const findEl = (sel) => {
+                    const direct = findVisible(sel);
+                    if (direct) return direct;
+                    const key = (sel || '').trim().toLowerCase().replace(/^[#.]/, '').replace(/[\s-]+/g, '_');
+                    const semantic = {
+                      'hero_kpis': '.bento-hero',
+                      'hero': '.bento-hero',
+                      'kpi_tower': '.bento-hero',
+                      'sales_trends': '#viz-waterfall',
+                      'trends': '#viz-waterfall',
+                      'world_map': '#bento-world-map-svg',
+                      'map': '#bento-world-map-svg',
+                      'uk_hub': '#map-hub-uk',
+                      'us_hub': '#map-hub-us',
+                      'eu_hub': '#map-hub-eu',
+                      'apac_hub': '#map-hub-apac',
+                      'renewal_radar': '#bento-renewal-radar-svg',
+                      'radar': '#bento-renewal-radar-svg',
+                      'region_donut': '.bento-donut',
+                      'donut': '.bento-donut',
+                      'stage_bars': '.bento-bars',
+                      'stages': '.bento-bars',
+                      'conversion_rate': '.bento-rate-card',
+                      'quota': '.bento-rate-card',
+                      'insights': '.bento-insights',
+                      'meddicc': '#viz-meddicc',
+                      'close_swimlane': '#viz-closeplan',
+                      'cowork_card': '#cowork-status-card',
+                      'workiq_gap': '#workiq-gap-card',
+                      'workiq_insight': '#insight-workiq-gap'
+                    };
+                    if (semantic[key]) {
+                      const mapped = findVisible(semantic[key]);
+                      if (mapped) return mapped;
+                    }
                     const aliases = {
                       '#proc-intel-core-ultra-7': ['intel', '15', 'tech specs', 'performance'],
                       '#finish-black': ['black', 'colour', 'color', 'design'],
@@ -962,8 +1076,13 @@ public sealed class EdgeDesktopSession : IAsyncDisposable
                       '#fleet-team': ['h1']
                     };
                     const terms = aliases[sel] || [sel.replace(/^[#.]/, '').replace(/[-_]/g, ' ')];
-                    const nodes = Array.from(document.querySelectorAll('a, button, [role="tab"], [role="button"], h1, h2, h3, summary, input'));
+                    const nodes = Array.from(document.querySelectorAll('a, button, [role="tab"], [role="button"], h1, h2, h3, summary, input, span, div'));
                     for (const t of terms) {
+                      if (t.startsWith('#') || t.startsWith('.')) {
+                        const bySel = findVisible(t);
+                        if (bySel) return bySel;
+                        continue;
+                      }
                       const needle = t.toLowerCase();
                       const hit = nodes.find(el => {
                         const txt = ((el.innerText || el.getAttribute('aria-label') || el.tagName || '') + '').trim().toLowerCase();
@@ -1309,19 +1428,46 @@ public sealed class EdgeDesktopSession : IAsyncDisposable
 
     private async Task InjectCursorOverlayCoreAsync(int x, int y, bool ripple, CancellationToken cancellationToken)
     {
-        string rippleMarkup = ripple
-            ? $"<div style=\"position:absolute;left:{x - 20}px;top:{y - 20}px;width:40px;height:40px;border-radius:999px;border:2.5px solid #E52521;background:rgba(229,37,33,0.16);\"></div>"
-            : string.Empty;
-        int labelX = x > 860 ? Math.Max(16, x - 295) : Math.Clamp(x + 22, 16, 860);
-        int labelY = Math.Clamp(y + 18, 16, 676);
-        if (labelX < 285 && labelY > 535)
+        int labelOffsetX = x > 860 ? -295 : 24;
+        int labelOffsetY = y > 650 ? -36 : 18;
+        if (x + labelOffsetX < 285 && y + labelOffsetY > 535)
         {
-            labelX = 285;
+            labelOffsetX = Math.Max(labelOffsetX, 285 - x);
         }
-        string hudText = Esc(_lastInputTelemetry.Length > 46 ? _lastInputTelemetry[..46] : _lastInputTelemetry);
-        string overlayHtml = $"{rippleMarkup}<svg style=\"position:absolute;left:{x}px;top:{y}px;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.45));\" width=\"26\" height=\"30\" viewBox=\"0 0 28 32\" fill=\"none\"><path d=\"M2 2L11.5 28L15.8 17.5L26 13.5L2 2Z\" fill=\"#E52521\" stroke=\"#FAFAFA\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/></svg><div style=\"position:absolute;left:{labelX}px;top:{labelY}px;background:#09090B;color:#FAFAFA;font:600 11px/1 'Segoe UI',monospace;padding:6px 10px;border-radius:4px;border:1px solid #3F3F46;border-left:3px solid #E52521;box-shadow:0 4px 12px rgba(0,0,0,0.4);white-space:nowrap;letter-spacing:0.02em;\">ARIA · {hudText}</div>";
-        string escapedHtml = JsonSerializer.Serialize(overlayHtml);
-        string js = $"(() => {{ let root = document.getElementById('aria-cua-overlay'); if (!root) {{ root = document.createElement('div'); root.id = 'aria-cua-overlay'; root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;'; document.documentElement.appendChild(root); }} root.innerHTML = {escapedHtml}; return 'ok'; }})()";
+        string hudText = _lastInputTelemetry.Length > 46 ? _lastInputTelemetry[..46] : _lastInputTelemetry;
+        string escapedHud = JsonSerializer.Serialize($"ARIA · {hudText}");
+        string rippleJs = ripple ? "true" : "false";
+
+        string js = $$"""
+            (() => {
+              let root = document.getElementById('aria-cua-overlay');
+              if (!root) {
+                root = document.createElement('div');
+                root.id = 'aria-cua-overlay';
+                root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;';
+                root.innerHTML = `
+                  <div id="aria-cua-mover" style="position:absolute;left:0;top:0;transform:translate3d({{x}}px,{{y}}px,0);transition:transform 0.22s cubic-bezier(0.22,1,0.36,1);will-change:transform;">
+                    <div id="aria-cua-halo" style="position:absolute;left:-18px;top:-18px;width:36px;height:36px;border-radius:999px;border:2.2px solid #3CCB7F;background:rgba(60,203,127,0.16);opacity:0;transition:opacity 0.2s ease;"></div>
+                    <svg style="position:absolute;left:0;top:0;filter:drop-shadow(0 4px 10px rgba(15,23,42,0.42));" width="28" height="32" viewBox="0 0 28 32" fill="none">
+                      <path d="M2 2L11.5 28L15.8 17.5L26 13.5L2 2Z" fill="#2274D4" stroke="#FFFFFF" stroke-width="2.3" stroke-linejoin="round"/>
+                    </svg>
+                    <div id="aria-cua-badge" style="position:absolute;left:{{labelOffsetX}}px;top:{{labelOffsetY}}px;background:#18202C;color:#F8FAFC;font:700 11px/1 'Segoe UI',system-ui,sans-serif;padding:6px 11px;border-radius:8px;border:1px solid rgba(60,203,127,0.55);border-left:3.5px solid #3CCB7F;box-shadow:0 8px 20px rgba(15,23,42,0.36);white-space:nowrap;letter-spacing:0.02em;"></div>
+                  </div>`;
+                document.documentElement.appendChild(root);
+              }
+              const mover = document.getElementById('aria-cua-mover');
+              const halo = document.getElementById('aria-cua-halo');
+              const badge = document.getElementById('aria-cua-badge');
+              if (mover) mover.style.transform = 'translate3d({{x}}px, {{y}}px, 0)';
+              if (halo) halo.style.opacity = {{rippleJs}} ? '1' : '0.45';
+              if (badge) {
+                badge.style.left = '{{labelOffsetX}}px';
+                badge.style.top = '{{labelOffsetY}}px';
+                badge.textContent = {{escapedHud}};
+              }
+              return 'ok';
+            })()
+            """;
         await EvaluateJsonCoreAsync(js, cancellationToken).ConfigureAwait(false);
     }
 

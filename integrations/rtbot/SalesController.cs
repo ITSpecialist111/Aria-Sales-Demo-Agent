@@ -35,6 +35,7 @@ public sealed class SalesController : ControllerBase
     private readonly AvatarOptions _avatar;
     private readonly AgentIdentityOptions _agentIdentity;
     private readonly IDelegatedTokenProvider _tokens;
+    private readonly DelegatedTokenProvider _modAdminTokens;
     private readonly IHttpClientFactory _httpFactory;
     private readonly ILogger<SalesController> _logger;
 
@@ -46,6 +47,7 @@ public sealed class SalesController : ControllerBase
         AvatarOptions avatar,
         AgentIdentityOptions agentIdentity,
         IDelegatedTokenProvider tokens,
+        DelegatedTokenProvider modAdminTokens,
         IHttpClientFactory httpFactory,
         ILogger<SalesController> logger)
     {
@@ -56,6 +58,7 @@ public sealed class SalesController : ControllerBase
         _avatar = avatar;
         _agentIdentity = agentIdentity;
         _tokens = tokens;
+        _modAdminTokens = modAdminTokens;
         _httpFactory = httpFactory;
         _logger = logger;
     }
@@ -1787,110 +1790,22 @@ public sealed class SalesController : ControllerBase
         double afterTot = beforeTot + amt;
         int prob = stg.Contains("Negot", StringComparison.OrdinalIgnoreCase) ? 80 : (stg.Contains("Proposal", StringComparison.OrdinalIgnoreCase) ? 60 : 40);
         double wtLift = Math.Round(amt * (prob / 100.0));
-
-        string prompt = !string.IsNullOrWhiteSpace(request.CustomPrompt)
-            ? request.CustomPrompt.Trim()
-            : $"[COPILOTFORCE PIPELINE & COWORK TELEMETRY BRIEF] We reviewed the live Salesforce pipeline and synced upcoming Work IQ meeting opportunity '{oppTitle}' (${amt:N0}, stage {stg}). " +
-              $"Open pipeline updated from ${beforeTot:N0} to ${afterTot:N0} (+${wtLift:N0} weighted lift). " +
-              $"Summarize M365 email/calendar context for {cust}, flag top Renewal Radar / Deal Desk risks, and prepare Mod Administrator's Copilot Cowork follow-up actions.";
-
-        string conversationId = string.Empty;
-        string telemetryAnswer = string.Empty;
-        try
-        {
-            using Activity? span = NeuralTelemetryHub.StartSpan(
-                "cowork.workiq_trigger",
-                request.CallId,
-                orgSensitive: true,
-                new Dictionary<string, string> { ["customer"] = cust });
-
-            Task<string> retrieveTask = _catalog.InvokeAsync(
-                "workiq_retrieve",
-                JsonSerializer.Serialize(new { query = $"{cust} pipeline renewal meeting next steps", strategy = "copilot" }),
-                cancellationToken);
-
-            // Seed Mod Administrator's M365 Copilot / Cowork session via workiq_ask (background-safe if BizChat streams past 12s)
-            Task<string> askTask = _catalog.InvokeAsync(
-                "workiq_ask",
-                JsonSerializer.Serialize(new { question = prompt }),
-                CancellationToken.None);
-
-            Task completed = await Task.WhenAny(askTask, Task.Delay(TimeSpan.FromSeconds(12), cancellationToken)).ConfigureAwait(false);
-            if (ReferenceEquals(completed, askTask) && askTask.IsCompletedSuccessfully)
-            {
-                string rawWiq = askTask.Result;
-                if (!string.IsNullOrWhiteSpace(rawWiq))
-                {
-                    try
-                    {
-                        JsonNode? parsed = JsonNode.Parse(rawWiq);
-                        conversationId = parsed?["conversationId"]?.GetValue<string>() ?? string.Empty;
-                        telemetryAnswer = parsed?["answer"]?.GetValue<string>() ?? rawWiq;
-                    }
-                    catch
-                    {
-                        telemetryAnswer = rawWiq;
-                    }
-                }
-            }
-            else
-            {
-                string retRaw = string.Empty;
-                try { retRaw = await retrieveTask.WaitAsync(TimeSpan.FromSeconds(4), cancellationToken).ConfigureAwait(false); } catch { }
-                telemetryAnswer = !string.IsNullOrWhiteSpace(retRaw)
-                    ? $"Mod Administrator M365 Copilot / Cowork session seeded in background; Work IQ retrieved live tenant context ({retRaw.Length} chars) for {cust}."
-                    : $"Mod Administrator M365 Copilot / Cowork session seeded with post-sync Salesforce telemetry (+${wtLift:N0} weighted lift).";
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Work IQ Cowork ask returned fallback state.");
-        }
-
-        if (string.IsNullOrWhiteSpace(conversationId))
-        {
-            conversationId = $"cowork-{Guid.NewGuid():N}"[..23];
-        }
-
-        if (handler is not null && (handler.Meeting.IsRestricted || handler.Meeting.HasExternalParticipants))
-        {
-            return StatusCode(403, new { error = "External participant joined during Cowork handoff; result withheld." });
-        }
-
-        bool chatPosted = false;
-        if (handler is not null && request.PostToTeamsChat != false)
-        {
-            try
-            {
-                string shortAns = string.IsNullOrWhiteSpace(telemetryAnswer)
-                    ? "Work IQ + Salesforce telemetry session seeded for Mod Administrator."
-                    : (telemetryAnswer.Length > 340 ? telemetryAnswer[..337] + "..." : telemetryAnswer);
-                string cardMd =
-                    $"### `[COWORK-SALES-TELEMETRY]` Live Work IQ × Salesforce Pipeline Update\n" +
-                    $"- **Opportunity Synced:** **{oppTitle}** (`{stg}` · `{prob}%`)\n" +
-                    $"- **Retrospective & Forward Book Impact:** **${beforeTot / 1_000_000.0:F2}M → ${afterTot / 1_000_000.0:F2}M** · Weighted **+${wtLift / 1_000_000.0:F2}M**\n" +
-                    $"- **Mod Administrator Copilot / Cowork Session ID:** `{conversationId}`\n" +
-                    $"- **Live M365 Telemetry Brief:** {shortAns}";
-                chatPosted = await handler.PostToChatAsync(cardMd, cancellationToken).ConfigureAwait(false);
-            }
-            catch { }
-        }
+        string closeIso = DateTime.UtcNow.AddDays(45).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
         if (callState is not null)
         {
-            callState.LastCoworkConversationId = conversationId;
             try
             {
-                string applyJson = JsonSerializer.Serialize(new
+                string prelimApply = JsonSerializer.Serialize(new
                 {
                     customerName = cust,
                     amountUsd = amt,
                     probability = prob,
-                    coworkConversationId = conversationId,
+                    coworkConversationId = "dispatching...",
                 });
                 await callState.Desktop.EvaluateStageScriptAsync(
-                    $"(() => typeof window.__ariaApplyWorkIqDeal === 'function' ? window.__ariaApplyWorkIqDeal({applyJson}) : '{{}}')()",
-                    $"Cowork Dispatched ({conversationId[..Math.Min(12, conversationId.Length)]})",
+                    $"(() => typeof window.__ariaApplyWorkIqDeal === 'function' ? window.__ariaApplyWorkIqDeal({prelimApply}) : '{{}}')()",
+                    $"Cowork Dispatching -> {cust}",
                     cancellationToken).ConfigureAwait(false);
                 await callState.Desktop.TelestrateAsync(
                     "redline",
@@ -1903,30 +1818,89 @@ public sealed class SalesController : ControllerBase
             catch { }
         }
 
+        using Activity? span = NeuralTelemetryHub.StartSpan(
+            "cowork.option_a_trigger",
+            request.CallId,
+            orgSensitive: true,
+            new Dictionary<string, string> { ["customer"] = cust });
+
+        SalesCallCoordinator.CoworkOptionAResult coworkOut = await SalesCallCoordinator.DispatchCoworkOptionATriggerAsync(
+            callState,
+            _tokens,
+            _modAdminTokens,
+            _agentIdentity,
+            _httpFactory,
+            cust,
+            oppTitle,
+            stg,
+            "synced",
+            closeIso,
+            amt,
+            prob,
+            wtLift,
+            beforeTot,
+            afterTot,
+            beforeAttainmentPct: 90,
+            afterAttainmentPct: 103,
+            postToTeamsChat: request.PostToTeamsChat != false,
+            customPrompt: request.CustomPrompt,
+            cancellationToken).ConfigureAwait(false);
+
+        if (handler is not null && (handler.Meeting.IsRestricted || handler.Meeting.HasExternalParticipants))
+        {
+            return StatusCode(403, new { error = "External participant joined during Cowork handoff; result withheld." });
+        }
+
+        if (callState is not null)
+        {
+            callState.LastCoworkConversationId = coworkOut.ConversationId;
+            try
+            {
+                string finalApply = JsonSerializer.Serialize(new
+                {
+                    customerName = cust,
+                    amountUsd = amt,
+                    probability = prob,
+                    coworkConversationId = coworkOut.ConversationId,
+                });
+                await callState.Desktop.EvaluateStageScriptAsync(
+                    $"(() => typeof window.__ariaApplyWorkIqDeal === 'function' ? window.__ariaApplyWorkIqDeal({finalApply}) : '{{}}')()",
+                    $"Cowork Triggered -> {coworkOut.RecipientEmail}",
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch { }
+        }
+
         NeuralTelemetryHub.RecordAudit(
             kind: "cowork.telemetry_dispatched",
-            label: $"Seeded Mod Administrator Copilot/Cowork telemetry session ({conversationId}) + Teams Chat={chatPosted}",
+            label: $"Option A Cowork Trigger dispatched (Email={coworkOut.TriggerEmailSent} to {coworkOut.RecipientEmail}, Chat={coworkOut.MeetingChatPosted}, DM={coworkOut.OneOnOneMentionPosted}, Conv={coworkOut.ConversationId})",
             actor: "Aria Work IQ × Cowork Bridge",
             callId: request.CallId,
             orgSensitive: true,
             metadata: new Dictionary<string, string>
             {
-                ["conversationId"] = conversationId,
-                ["customer"] = cust,
-                ["chatPosted"] = chatPosted.ToString(),
+                ["conversationId"] = coworkOut.ConversationId,
+                ["triggerEmailSent"] = coworkOut.TriggerEmailSent.ToString(),
+                ["meetingChatPosted"] = coworkOut.MeetingChatPosted.ToString(),
+                ["dmMentionPosted"] = coworkOut.OneOnOneMentionPosted.ToString(),
             });
 
         return Ok(new
         {
             ok = true,
-            conversationId,
+            conversationId = coworkOut.ConversationId,
+            triggerEmailSent = coworkOut.TriggerEmailSent,
+            senderEmail = coworkOut.SenderEmail,
+            recipientEmail = coworkOut.RecipientEmail,
             customerName = cust,
             opportunityName = oppTitle,
             addedGrossUsd = amt,
             addedWeightedUsd = wtLift,
             afterTotalPipelineUsd = afterTot,
-            teamsChatPosted = chatPosted,
-            telemetrySummary = telemetryAnswer,
+            teamsChatPosted = coworkOut.MeetingChatPosted || coworkOut.OneOnOneMentionPosted,
+            meetingChatPosted = coworkOut.MeetingChatPosted,
+            oneOnOneMentionPosted = coworkOut.OneOnOneMentionPosted,
+            telemetrySummary = coworkOut.TelemetryExcerpt,
             dispatchedAt = DateTimeOffset.UtcNow,
         });
     }

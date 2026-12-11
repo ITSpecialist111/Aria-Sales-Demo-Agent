@@ -71,6 +71,8 @@ const workIqCoworkRespSchema = z.object({
   ok: z.boolean(),
   salesforceStatus: z.string(),
   conversationId: z.string(),
+  triggerEmailSent: z.boolean().optional(),
+  oneOnOneMentionPosted: z.boolean().optional(),
   customerName: z.string(),
   opportunityName: z.string(),
   addedGrossUsd: z.number(),
@@ -531,7 +533,7 @@ export function SalesReportsPanel({
             </div>
             {lastCoworkReceipt && !guestRestricted && (
               <small style={{ color: '#93C5FD' }}>
-                <strong>Cowork Session ID:</strong> <code>{lastCoworkReceipt.conversationId}</code> · CRM: <code>{lastCoworkReceipt.salesforceStatus}</code> · Teams Chat: <code>{lastCoworkReceipt.teamsChatPosted ? 'Posted' : 'No active call'}</code>
+                <strong>Cowork Trigger Email:</strong> <code>{lastCoworkReceipt.triggerEmailSent ? 'Delivered' : 'Pending'}</code> · <strong>Teams @Mention:</strong> <code>{lastCoworkReceipt.teamsChatPosted ? 'Posted' : 'Idle'}</code> · <strong>Session ID:</strong> <code>{lastCoworkReceipt.conversationId}</code>
               </small>
             )}
           </div>

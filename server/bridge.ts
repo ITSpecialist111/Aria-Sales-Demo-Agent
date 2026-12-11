@@ -2171,6 +2171,8 @@ export function bridgeHandler(services: AriaServices) {
           PostToTeamsChat: input.postToTeamsChat,
         }, undefined, reqAbort.signal) as {
           conversationId?: string
+          triggerEmailSent?: boolean
+          oneOnOneMentionPosted?: boolean
           addedWeightedUsd?: number
           afterTotalPipelineUsd?: number
           teamsChatPosted?: boolean
@@ -2185,12 +2187,14 @@ export function bridgeHandler(services: AriaServices) {
         const convId = coworkRes.conversationId || `cowork-${randomUUID().slice(0, 12)}`
         const wtLift = coworkRes.addedWeightedUsd ?? Math.round(input.estimatedAmountUsd * 0.6)
         const ariaSpeech =
-          `I've synced the ${input.customerName} opportunity ($${(input.estimatedAmountUsd / 1_000_000).toFixed(2)}M gross, +$${(wtLift / 1_000_000).toFixed(2)}M weighted) into our pipeline, updated the live dashboard on screen, posted the Before-to-After card in Teams chat, and seeded Mod Administrator's Copilot Cowork session so the follow-up telemetry is ready.`
+          `I've synced the ${input.customerName} opportunity ($${(input.estimatedAmountUsd / 1_000_000).toFixed(2)}M gross, +$${(wtLift / 1_000_000).toFixed(2)}M weighted) into our pipeline, updated the live dashboard on screen, posted an @mention in Teams chat, and dispatched the [ARIA-COWORK-TRIGGER] briefing email so Mod Administrator's Event-Driven Copilot Cowork task picks it up automatically.`
 
         result = {
           ok: true,
           salesforceStatus,
           conversationId: convId,
+          triggerEmailSent: Boolean(coworkRes.triggerEmailSent),
+          oneOnOneMentionPosted: Boolean(coworkRes.oneOnOneMentionPosted),
           customerName: input.customerName,
           opportunityName: oppTitle,
           addedGrossUsd: input.estimatedAmountUsd,

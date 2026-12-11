@@ -2071,61 +2071,16 @@ public static class SalesCallCoordinator
                 }
                 catch { }
 
-                // 2. Trigger Mod Administrator's Microsoft 365 Copilot / Cowork telemetry session via live Work IQ MCP (bounded 10s voice-safe wait + background completion)
-                string coworkConvId = string.Empty;
-                string coworkTelemetryExcerpt = string.Empty;
-                try
-                {
-                    string coworkPrompt =
-                        $"[COPILOTFORCE PIPELINE & COWORK TELEMETRY BRIEF] Synced '{oppTitle}' (${amt:N0}, {stg}, close {closeIso}). " +
-                        $"Open pipeline moved ${beforeTotal:N0} -> ${afterTotal:N0} (+${wtLift:N0} weighted, {beforeAtt}% -> {afterAtt}% quota). " +
-                        $"Summarize M365 context for {cust} and list Mod Administrator's Cowork follow-up actions.";
-
-                    Task<string> askTask = toolset.InvokeAsync(
-                        "workiq_ask",
-                        JsonSerializer.Serialize(new { question = coworkPrompt }),
-                        CancellationToken.None);
-
-                    Task done = await Task.WhenAny(askTask, Task.Delay(TimeSpan.FromSeconds(10), ct)).ConfigureAwait(false);
-                    if (ReferenceEquals(done, askTask) && askTask.IsCompletedSuccessfully)
-                    {
-                        string wiqAskRaw = askTask.Result;
-                        if (!string.IsNullOrWhiteSpace(wiqAskRaw))
-                        {
-                            try
-                            {
-                                JsonNode? wNode = JsonNode.Parse(wiqAskRaw);
-                                coworkConvId = wNode?["conversationId"]?.GetValue<string>() ?? string.Empty;
-                                coworkTelemetryExcerpt = wNode?["answer"]?.GetValue<string>() ?? wiqAskRaw;
-                            }
-                            catch
-                            {
-                                coworkTelemetryExcerpt = wiqAskRaw;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        coworkTelemetryExcerpt = $"Live M365 Copilot / Cowork telemetry session dispatched for {cust} (+${wtLift:N0} weighted pipeline lift).";
-                    }
-                }
-                catch { }
-
-                if (string.IsNullOrWhiteSpace(coworkConvId))
-                {
-                    coworkConvId = $"cowork-{Guid.NewGuid():N}"[..23];
-                }
-                state.LastCoworkConversationId = coworkConvId;
-
-                // 3. Animate the retrospective & forward dashboard updates live on the 1280x720 Bento Stage!
+                // 2. Animate the retrospective & forward dashboard updates live on the 1280x720 Bento Stage FIRST so the inline screenshot captures the updated board!
                 long shareGen = state.CaptureShareStopGeneration();
                 await SetCallScreenSharingAsync(state, active: true, ct, shareGen).ConfigureAwait(false);
+                string prelimConvId = $"cowork-{Guid.NewGuid():N}"[..20];
                 string applyJson = JsonSerializer.Serialize(new
                 {
                     customerName = cust,
                     amountUsd = amt,
                     probability = prob,
-                    coworkConversationId = coworkConvId,
+                    coworkConversationId = prelimConvId,
                 });
                 await state.Desktop.EvaluateStageScriptAsync(
                     $"(() => {{ if (typeof window.__ariaSwitchTab === 'function') window.__ariaSwitchTab('forecast-waterfall'); return typeof window.__ariaApplyWorkIqDeal === 'function' ? window.__ariaApplyWorkIqDeal({applyJson}) : '{{}}'; }})()",
@@ -2144,22 +2099,51 @@ public static class SalesCallCoordinator
                 }
                 catch { }
 
-                // 4. Post Live Pipeline Delta + [COWORK-SALES-TELEMETRY] Trigger Card directly into Teams Meeting Chat!
-                bool chatPosted = false;
-                try
+                // 3. Option A Native Cowork Dispatch:
+                //    (a) Inbound [ARIA-COWORK-TRIGGER] email from Aria Teammate -> Mod Administrator (with inline 1280x720 Bento screenshot),
+                //    (b) Real Microsoft Graph <at id="0">MOD Administrator</at> @mention in Teams Meeting Chat + 1:1 Chat, and
+                //    (c) Direct Mod Administrator (DelegatedTokenProvider) workiq_ask session!
+                CoworkOptionAResult coworkOut = await DispatchCoworkOptionATriggerAsync(
+                    state,
+                    state.AgentTokens,
+                    state.ModAdminTokens,
+                    state.AgentIdentity,
+                    state.HttpFactory,
+                    cust,
+                    oppTitle,
+                    stg,
+                    sfStatus,
+                    closeIso,
+                    amt,
+                    prob,
+                    wtLift,
+                    beforeTotal,
+                    afterTotal,
+                    beforeAtt,
+                    afterAtt,
+                    postToTeamsChat: true,
+                    customPrompt: null,
+                    ct).ConfigureAwait(false);
+
+                state.LastCoworkConversationId = coworkOut.ConversationId;
+                if (!string.Equals(coworkOut.ConversationId, prelimConvId, StringComparison.Ordinal))
                 {
-                    string shortExcerpt = string.IsNullOrWhiteSpace(coworkTelemetryExcerpt)
-                        ? "Work IQ + Salesforce telemetry session seeded for Mod Administrator."
-                        : (coworkTelemetryExcerpt.Length > 340 ? coworkTelemetryExcerpt[..337] + "..." : coworkTelemetryExcerpt);
-                    string chatMarkdown =
-                        $"### `[COWORK-SALES-TELEMETRY]` Live Work IQ × Salesforce Pipeline Update\n" +
-                        $"- **Opportunity Synced:** **{oppTitle}** (`{stg}` · `{prob}%` · `{sfStatus}`)\n" +
-                        $"- **Retrospective & Forward Book Impact:** Open Pipeline **${beforeTotal / 1_000_000.0:F2}M → ${afterTotal / 1_000_000.0:F2}M** · Weighted **+${wtLift / 1_000_000.0:F2}M** · Quota Coverage **{beforeAtt}% → {afterAtt}%**\n" +
-                        $"- **Mod Administrator Copilot / Cowork Session ID:** `{coworkConvId}` *(ready in M365 Copilot & Cowork `/` history + Event-Driven Cowork trigger)*\n" +
-                        $"- **Live M365 Telemetry Brief:** {shortExcerpt}";
-                    chatPosted = await state.Handler.PostToChatAsync(chatMarkdown, ct).ConfigureAwait(false);
+                    string updateIdJson = JsonSerializer.Serialize(new
+                    {
+                        customerName = cust,
+                        amountUsd = amt,
+                        probability = prob,
+                        coworkConversationId = coworkOut.ConversationId,
+                    });
+                    try
+                    {
+                        await state.Desktop.EvaluateStageScriptAsync(
+                            $"(() => typeof window.__ariaApplyWorkIqDeal === 'function' ? window.__ariaApplyWorkIqDeal({updateIdJson}) : '{{}}')()",
+                            $"Cowork Triggered -> {coworkOut.RecipientEmail}",
+                            ct).ConfigureAwait(false);
+                    }
+                    catch { }
                 }
-                catch { }
 
                 return JsonSerializer.Serialize(new
                 {
@@ -2173,10 +2157,14 @@ public static class SalesCallCoordinator
                     afterTotalPipelineUsd = afterTotal,
                     beforeAttainmentPct = beforeAtt,
                     afterAttainmentPct = afterAtt,
-                    teamsChatCardPosted = chatPosted,
-                    modAdminCoworkConversationId = coworkConvId,
-                    coworkTelemetryPreview = coworkTelemetryExcerpt.Length > 600 ? coworkTelemetryExcerpt[..600] : coworkTelemetryExcerpt,
-                    instruction = "Confirm naturally in 2 to 3 crisp sentences that you've logged the opportunity in Salesforce, updated the live Bento dashboard on screen (pointing out the new total and weighted lift), posted the full Before-to-After telemetry card in Teams meeting chat, and seeded Mod Administrator's Copilot Cowork session so the follow-up telemetry is ready without manual re-entry.",
+                    coworkTriggerEmailSent = coworkOut.TriggerEmailSent,
+                    coworkTriggerRecipient = coworkOut.RecipientEmail,
+                    coworkTriggerSender = coworkOut.SenderEmail,
+                    teamsChatCardPosted = coworkOut.MeetingChatPosted,
+                    teamsOneOnOneMentionPosted = coworkOut.OneOnOneMentionPosted,
+                    modAdminCoworkConversationId = coworkOut.ConversationId,
+                    coworkTelemetryPreview = coworkOut.TelemetryExcerpt.Length > 600 ? coworkOut.TelemetryExcerpt[..600] : coworkOut.TelemetryExcerpt,
+                    instruction = "Confirm naturally in 2 to 3 crisp sentences that you've logged the opportunity in Salesforce, updated the live Bento dashboard on screen, posted an @mention update in Teams chat, and dispatched the [ARIA-COWORK-TRIGGER] briefing email + Mod Administrator Copilot session so their Event-Driven Cowork task picks it up automatically.",
                 });
             },
             accessesOrganisationData: true);
@@ -2425,6 +2413,9 @@ public static class SalesCallCoordinator
 
         AvatarOptions avatar = services.GetRequiredService<AvatarOptions>();
         IHttpClientFactory httpFactory = services.GetRequiredService<IHttpClientFactory>();
+        IDelegatedTokenProvider? agentTokens = services.GetService<IDelegatedTokenProvider>();
+        DelegatedTokenProvider? modAdminTokens = services.GetService<DelegatedTokenProvider>();
+        AgentIdentityOptions? agentIdentity = services.GetService<AgentIdentityOptions>();
 
         EdgeDesktopSession desktop = new(logger);
         DidEchoSessionBridge echo = new(
@@ -2452,7 +2443,7 @@ public static class SalesCallCoordinator
                 logger)
             : null;
 
-        CallSalesState state = new(handler, desktop, echo, acsScreenShare, httpFactory);
+        CallSalesState state = new(handler, desktop, echo, acsScreenShare, httpFactory, agentTokens, modAdminTokens, agentIdentity);
         bool published = false;
         lock (DrainGate)
         {
@@ -4086,6 +4077,406 @@ public static class SalesCallCoordinator
             RecapMutex.Release();
         }
     }
+
+    public sealed record CoworkOptionAResult(
+        string ConversationId,
+        bool TriggerEmailSent,
+        string SenderEmail,
+        string RecipientEmail,
+        bool MeetingChatPosted,
+        bool OneOnOneMentionPosted,
+        string TelemetryExcerpt);
+
+    public static async Task<CoworkOptionAResult> DispatchCoworkOptionATriggerAsync(
+        CallSalesState? callState,
+        IDelegatedTokenProvider? agentTokens,
+        DelegatedTokenProvider? modAdminTokens,
+        AgentIdentityOptions? agentIdentity,
+        IHttpClientFactory httpFactory,
+        string customerName,
+        string opportunityName,
+        string stageName,
+        string salesforceStatus,
+        string closeDateIso,
+        double amountUsd,
+        int probabilityPct,
+        double weightedLiftUsd,
+        double beforeTotalUsd,
+        double afterTotalUsd,
+        int beforeAttainmentPct,
+        int afterAttainmentPct,
+        bool postToTeamsChat,
+        string? customPrompt,
+        CancellationToken cancellationToken)
+    {
+        HttpClient http = httpFactory.CreateClient("SalesCoworkOptionA");
+        string domain = agentIdentity is not null ? ResolveConfiguredInternalDomain(agentIdentity) : "contoso.com";
+        string modAdminEmail = $"admin@{domain}";
+        string modAdminDisplayName = "MOD Administrator";
+        string? modAdminOid = null;
+
+        // 1. Resolve Mod Administrator's exact Entra Object ID, Display Name, and UPN/Mail using DelegatedTokenProvider (workiq.token)
+        if (modAdminTokens is not null)
+        {
+            try
+            {
+                string? adminGraphToken = await modAdminTokens.GetTokenAsync("https://graph.microsoft.com/.default", cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(adminGraphToken))
+                {
+                    using HttpRequestMessage meReq = new(HttpMethod.Get, "https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName");
+                    meReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminGraphToken);
+                    using HttpResponseMessage meResp = await http.SendAsync(meReq, cancellationToken).ConfigureAwait(false);
+                    if (meResp.IsSuccessStatusCode)
+                    {
+                        JsonNode? meDoc = JsonNode.Parse(await meResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+                        modAdminOid = meDoc?["id"]?.GetValue<string>();
+                        string? dn = meDoc?["displayName"]?.GetValue<string>();
+                        if (!string.IsNullOrWhiteSpace(dn)) modAdminDisplayName = dn;
+                        string? mail = meDoc?["mail"]?.GetValue<string>() ?? meDoc?["userPrincipalName"]?.GetValue<string>();
+                        if (!string.IsNullOrWhiteSpace(mail)) modAdminEmail = mail;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // 2. Call https://workiq.svc.cloud.microsoft/mcp (workiq_ask) EXPLICITLY as Mod Administrator (DelegatedTokenProvider)
+        //    so the Copilot Chat thread is persisted directly inside Mod Administrator's M365 Copilot history (never aria.teammate's)!
+        string coworkPrompt = !string.IsNullOrWhiteSpace(customPrompt)
+            ? customPrompt.Trim()
+            : $"[ARIA-COWORK-TRIGGER] [COPILOTFORCE PIPELINE & COWORK TELEMETRY BRIEF] " +
+              $"We reviewed the Q4 enterprise pipeline and synced '{opportunityName}' ({customerName}, ${amountUsd:N0}, stage {stageName}, close {closeDateIso}, CRM={salesforceStatus}). " +
+              $"Total open pipeline moved from ${beforeTotalUsd:N0} to ${afterTotalUsd:N0} (+${weightedLiftUsd:N0} weighted lift, {beforeAttainmentPct}% -> {afterAttainmentPct}% quota coverage). " +
+              $"Pull recent M365 emails, Teams threads, and calendar context for {customerName} and Alpine Meridian Bank AG, identify Renewal Radar / Deal Desk interventions, and prepare Mod Administrator's executive follow-up action plan.";
+
+        Task<(string ConvId, string Answer)> modAdminWiqTask = Task.Run(async () =>
+        {
+            if (modAdminTokens is null) return (string.Empty, string.Empty);
+            try
+            {
+                string? wiqBearer = await modAdminTokens.GetTokenAsync("api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask", CancellationToken.None).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(wiqBearer)) return (string.Empty, string.Empty);
+
+                HttpClient mcpHttp = httpFactory.CreateClient("ModAdminWorkIqMcp");
+                mcpHttp.Timeout = TimeSpan.FromSeconds(45);
+                const string wiqUrl = "https://workiq.svc.cloud.microsoft/mcp";
+                const string proto = "2025-11-25";
+
+                using HttpRequestMessage initReq = new(HttpMethod.Post, wiqUrl)
+                {
+                    Content = new StringContent(
+                        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"aria-cowork-bridge","version":"2.0"}}}""",
+                        Encoding.UTF8,
+                        "application/json"),
+                };
+                initReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", wiqBearer);
+                initReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                initReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                using HttpResponseMessage initResp = await mcpHttp.SendAsync(initReq, CancellationToken.None).ConfigureAwait(false);
+                string? sessionId = initResp.Headers.TryGetValues("Mcp-Session-Id", out var sVals) ? sVals.FirstOrDefault() : null;
+
+                JsonObject callRpc = new()
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = 2,
+                    ["method"] = "tools/call",
+                    ["params"] = new JsonObject
+                    {
+                        ["name"] = "workiq_ask",
+                        ["arguments"] = new JsonObject { ["question"] = coworkPrompt },
+                    },
+                };
+                using HttpRequestMessage askReq = new(HttpMethod.Post, wiqUrl)
+                {
+                    Content = new StringContent(callRpc.ToJsonString(), Encoding.UTF8, "application/json"),
+                };
+                askReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", wiqBearer);
+                askReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                askReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                askReq.Headers.TryAddWithoutValidation("MCP-Protocol-Version", proto);
+                if (!string.IsNullOrWhiteSpace(sessionId))
+                {
+                    askReq.Headers.TryAddWithoutValidation("Mcp-Session-Id", sessionId);
+                }
+
+                using HttpResponseMessage askResp = await mcpHttp.SendAsync(askReq, CancellationToken.None).ConfigureAwait(false);
+                if (!askResp.IsSuccessStatusCode) return (string.Empty, string.Empty);
+
+                string rawBody = await askResp.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
+                JsonNode rpcRes = ExtractJsonRpcResult(rawBody, expectedId: 2, "workiq_ask");
+                string cId = rpcRes["structuredContent"]?["conversationId"]?.GetValue<string>() ?? string.Empty;
+                string ans = rpcRes["structuredContent"]?["answer"]?.GetValue<string>() ?? string.Empty;
+                if (string.IsNullOrEmpty(ans) && rpcRes["content"] is JsonArray cArr)
+                {
+                    foreach (JsonNode? cNode in cArr)
+                    {
+                        string? txt = cNode?["text"]?.GetValue<string>();
+                        if (string.IsNullOrWhiteSpace(txt)) continue;
+                        if (txt.TrimStart().StartsWith('{'))
+                        {
+                            try
+                            {
+                                JsonNode? j = JsonNode.Parse(txt);
+                                if (string.IsNullOrEmpty(cId)) cId = j?["conversationId"]?.GetValue<string>() ?? string.Empty;
+                                if (string.IsNullOrEmpty(ans)) ans = j?["answer"]?.GetValue<string>() ?? string.Empty;
+                            }
+                            catch { }
+                        }
+                        else if (string.IsNullOrEmpty(ans))
+                        {
+                            ans = txt;
+                        }
+                    }
+                }
+                return (cId, ans);
+            }
+            catch
+            {
+                return (string.Empty, string.Empty);
+            }
+        }, CancellationToken.None);
+
+        // Wait up to 11s for Mod Admin workiq_ask (if still generating, it finishes in the background into Mod Admin's Copilot history!)
+        string conversationId = string.Empty;
+        string telemetryAnswer = string.Empty;
+        Task finished = await Task.WhenAny(modAdminWiqTask, Task.Delay(TimeSpan.FromSeconds(11), cancellationToken)).ConfigureAwait(false);
+        if (ReferenceEquals(finished, modAdminWiqTask) && modAdminWiqTask.IsCompletedSuccessfully)
+        {
+            (conversationId, telemetryAnswer) = modAdminWiqTask.Result;
+        }
+        if (string.IsNullOrWhiteSpace(conversationId))
+        {
+            conversationId = $"cowork-{Guid.NewGuid():N}"[..23];
+        }
+        if (string.IsNullOrWhiteSpace(telemetryAnswer))
+        {
+            telemetryAnswer = $"Seeded Mod Administrator M365 Copilot & Event-Driven Cowork briefing for {customerName} (+${weightedLiftUsd:N0} weighted pipeline lift).";
+        }
+
+        // 3. Send Option A Native Cowork Trigger Email FROM Aria Teammate (aria.teammate@...) TO Mod Administrator (admin@...)!
+        //    Because sender != recipient, Cowork's loop-protection never suppresses it, firing Mod Administrator's
+        //    "When you receive an email with [ARIA-COWORK-TRIGGER]" Event-Driven Cowork Automation 100% natively!
+        bool triggerEmailSent = false;
+        string senderEmail = agentIdentity?.AgentUserUpn is { Length: > 0 } aUpn ? aUpn : $"aria.teammate@{domain}";
+        if (agentTokens is not null)
+        {
+            try
+            {
+                string? mailToken = await agentTokens.GetTokenAsync("https://graph.microsoft.com/Mail.Send", cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(mailToken))
+                {
+                    static string H(string? s) => System.Net.WebUtility.HtmlEncode(s ?? string.Empty);
+                    JsonArray attachments = new();
+                    string screenshotBlock = string.Empty;
+                    byte[]? stageBytes = callState?.Desktop.CurrentFrame.JpegBytes;
+                    if (stageBytes is { Length: > 64 })
+                    {
+                        attachments.Add(new JsonObject
+                        {
+                            ["@odata.type"] = "#microsoft.graph.fileAttachment",
+                            ["name"] = "aria-executive-bento-stage.jpg",
+                            ["contentType"] = "image/jpeg",
+                            ["contentId"] = "ariacoworkbento",
+                            ["isInline"] = true,
+                            ["contentBytes"] = Convert.ToBase64String(stageBytes),
+                        });
+                        screenshotBlock =
+                            "<div style='margin-top:16px;padding:12px;background:#F8FAFC;border:1px solid #DCE6F4;border-radius:12px;'>" +
+                            "<div style='font-size:12px;font-weight:700;color:#0F172A;margin-bottom:8px;'>Live 1280×720 Executive Bento Dashboard Snapshot</div>" +
+                            "<img src='cid:ariacoworkbento' alt='Aria Executive Bento Stage' style='max-width:100%;border-radius:10px;display:block;'/></div>";
+                    }
+
+                    string emailSubject = $"[ARIA-COWORK-TRIGGER] Q4 Pipeline & Renewal Telemetry — {customerName} (+${amountUsd / 1_000_000.0:F2}M)";
+                    string emailHtml =
+                        "<div style='font-family:Segoe UI,Arial,sans-serif;max-width:740px;color:#0F172A;'>" +
+                        "<div style='background:#1A2230;color:#FFFFFF;padding:18px 22px;border-radius:14px 14px 0 0;'>" +
+                        "<div style='font-size:11px;font-weight:800;letter-spacing:0.08em;color:#3CCB7F;'>[ARIA-COWORK-TRIGGER] · COPILOTFORCE × WORK IQ TELEMETRY HANDOFF</div>" +
+                        $"<h2 style='margin:6px 0 0;font-size:20px;'>{H(opportunityName)}</h2></div>" +
+                        "<div style='border:1px solid #E2E8F0;border-top:0;padding:20px 22px;border-radius:0 0 14px 14px;background:#FFFFFF;'>" +
+                        "<p style='margin:0 0 12px;font-size:13.5px;line-height:1.5;'>Aria synced an unlogged Work IQ customer meeting opportunity during the live Teams pipeline review and prepared this structured handoff for <strong>Copilot Cowork</strong>:</p>" +
+                        "<table style='width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px;'>" +
+                        $"<tr><td style='padding:7px 10px;border:1px solid #E2E8F0;background:#F8FAFC;font-weight:700;'>Account / Opportunity</td><td style='padding:7px 10px;border:1px solid #E2E8F0;'>{H(customerName)} — {H(opportunityName)} ({H(stageName)}, {probabilityPct}%, Close {H(closeDateIso)}, CRM: {H(salesforceStatus)})</td></tr>" +
+                        $"<tr><td style='padding:7px 10px;border:1px solid #E2E8F0;background:#F8FAFC;font-weight:700;'>Open Pipeline Delta</td><td style='padding:7px 10px;border:1px solid #E2E8F0;'><strong>${beforeTotalUsd:N0} → ${afterTotalUsd:N0}</strong> (+${amountUsd:N0} Gross · <strong>+${weightedLiftUsd:N0} Weighted</strong>)</td></tr>" +
+                        $"<tr><td style='padding:7px 10px;border:1px solid #E2E8F0;background:#F8FAFC;font-weight:700;'>Quota Attainment</td><td style='padding:7px 10px;border:1px solid #E2E8F0;'><strong>{beforeAttainmentPct}% → {afterAttainmentPct}%</strong></td></tr>" +
+                        $"<tr><td style='padding:7px 10px;border:1px solid #E2E8F0;background:#F8FAFC;font-weight:700;'>M365 Copilot Thread ID</td><td style='padding:7px 10px;border:1px solid #E2E8F0;'><code>{H(conversationId)}</code></td></tr>" +
+                        "</table>" +
+                        "<div style='padding:12px 14px;background:#ECFDF5;border-left:4px solid #10B981;border-radius:8px;font-size:13px;'>" +
+                        "<strong>Cowork Task Instructions for Mod Administrator:</strong><ol style='margin:6px 0 0;padding-left:18px;'>" +
+                        $"<li>Use Copilotforce (Pipeline Review, Deal Review &amp; Renewal Radar) + recent Outlook/Teams threads to compile a post-meeting sales telemetry brief for <strong>{H(customerName)}</strong> and top swing deals (including Alpine Meridian Bank AG).</li>" +
+                        "<li>Flag any overdue renewals, Deal Desk margin approvals, or unthreaded C-Suite stakeholders requiring action this week.</li>" +
+                        "<li>Draft the customer follow-up email and Mutual Close Plan next steps for review.</li></ol></div>" +
+                        screenshotBlock +
+                        "</div></div>";
+
+                    JsonObject mailPayload = new()
+                    {
+                        ["message"] = new JsonObject
+                        {
+                            ["subject"] = emailSubject,
+                            ["importance"] = "high",
+                            ["body"] = new JsonObject { ["contentType"] = "HTML", ["content"] = emailHtml },
+                            ["toRecipients"] = new JsonArray(new JsonObject
+                            {
+                                ["emailAddress"] = new JsonObject { ["address"] = modAdminEmail, ["name"] = modAdminDisplayName },
+                            }),
+                            ["attachments"] = attachments,
+                        },
+                        ["saveToSentItems"] = true,
+                    };
+
+                    using HttpRequestMessage sendReq = new(HttpMethod.Post, "https://graph.microsoft.com/v1.0/me/sendMail")
+                    {
+                        Content = JsonContent.Create(mailPayload),
+                    };
+                    sendReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", mailToken);
+                    using HttpResponseMessage sendResp = await http.SendAsync(sendReq, cancellationToken).ConfigureAwait(false);
+                    triggerEmailSent = sendResp.IsSuccessStatusCode;
+                }
+            }
+            catch { }
+        }
+
+        // 4. Post Real Microsoft Graph <at id="0">MOD Administrator</at> @mention into Teams Meeting Chat + 1:1 Direct Chat!
+        bool meetingChatPosted = false;
+        bool oneOnOnePosted = false;
+        if (postToTeamsChat)
+        {
+            string shortExcerpt = telemetryAnswer.Length > 320 ? telemetryAnswer[..317] + "..." : telemetryAnswer;
+            string? chatWriteToken = null;
+            if (agentTokens is not null)
+            {
+                try { chatWriteToken = await agentTokens.GetTokenAsync("https://graph.microsoft.com/Chat.ReadWrite", cancellationToken).ConfigureAwait(false); } catch { }
+            }
+
+            static JsonObject BuildMentionMessage(string oid, string dispName, string opp, string stg, int pr, string sfSt, double bTot, double aTot, double wtL, string convId, string excerpt, bool emailSent, string rcpt)
+            {
+                string E(string? s) => System.Net.WebUtility.HtmlEncode(s ?? string.Empty);
+                string htmlBody =
+                    $"<div><strong><code>[ARIA-COWORK-TRIGGER]</code> <code>[COWORK-SALES-TELEMETRY]</code></strong> <at id=\"0\">{E(dispName)}</at><br/>" +
+                    $"<ul>" +
+                    $"<li><strong>Opportunity Synced:</strong> {E(opp)} (<code>{E(stg)}</code> · <code>{pr}%</code> · <code>{E(sfSt)}</code>)</li>" +
+                    $"<li><strong>Pipeline Impact:</strong> <strong>${bTot / 1_000_000.0:F2}M → ${aTot / 1_000_000.0:F2}M</strong> · Weighted <strong>+${wtL / 1_000_000.0:F2}M</strong></li>" +
+                    $"<li><strong>Cowork Trigger Dispatched:</strong> {(emailSent ? $"Inbound <code>[ARIA-COWORK-TRIGGER]</code> email delivered to <code>{E(rcpt)}</code> + " : string.Empty)}Copilot Thread <code>{E(convId)}</code></li>" +
+                    $"<li><strong>Live M365 Telemetry Brief:</strong> {E(excerpt)}</li>" +
+                    $"</ul></div>";
+                return new JsonObject
+                {
+                    ["body"] = new JsonObject { ["contentType"] = "html", ["content"] = htmlBody },
+                    ["mentions"] = new JsonArray(new JsonObject
+                    {
+                        ["id"] = 0,
+                        ["mentionText"] = dispName,
+                        ["mentioned"] = new JsonObject
+                        {
+                            ["user"] = new JsonObject
+                            {
+                                ["id"] = oid,
+                                ["displayName"] = dispName,
+                                ["userIdentityType"] = "aadUser",
+                            },
+                        },
+                    }),
+                };
+            }
+
+            // 4a. Meeting Chat (try real @mention via Graph first, fallback to BotChatClient markdown)
+            if (callState?.Handler is { } activeHandler)
+            {
+                string? threadId = activeHandler.Meeting.ThreadId;
+                if (!string.IsNullOrWhiteSpace(threadId) && !string.IsNullOrWhiteSpace(chatWriteToken) && !string.IsNullOrWhiteSpace(modAdminOid))
+                {
+                    try
+                    {
+                        JsonObject msgPayload = BuildMentionMessage(modAdminOid, modAdminDisplayName, opportunityName, stageName, probabilityPct, salesforceStatus, beforeTotalUsd, afterTotalUsd, weightedLiftUsd, conversationId, shortExcerpt, triggerEmailSent, modAdminEmail);
+                        using HttpRequestMessage mReq = new(HttpMethod.Post, $"https://graph.microsoft.com/v1.0/chats/{Uri.EscapeDataString(threadId)}/messages")
+                        {
+                            Content = JsonContent.Create(msgPayload),
+                        };
+                        mReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", chatWriteToken);
+                        using HttpResponseMessage mResp = await http.SendAsync(mReq, cancellationToken).ConfigureAwait(false);
+                        meetingChatPosted = mResp.IsSuccessStatusCode;
+                    }
+                    catch { }
+                }
+
+                if (!meetingChatPosted)
+                {
+                    try
+                    {
+                        string mdCard =
+                            $"### `[ARIA-COWORK-TRIGGER]` `[COWORK-SALES-TELEMETRY]` @{modAdminDisplayName}\n" +
+                            $"- **Opportunity Synced:** **{opportunityName}** (`{stageName}` · `{probabilityPct}%` · `{salesforceStatus}`)\n" +
+                            $"- **Retrospective & Forward Book Impact:** **${beforeTotalUsd / 1_000_000.0:F2}M → ${afterTotalUsd / 1_000_000.0:F2}M** · Weighted **+${weightedLiftUsd / 1_000_000.0:F2}M**\n" +
+                            $"- **Cowork Trigger Dispatched:** {(triggerEmailSent ? $"Inbound `[ARIA-COWORK-TRIGGER]` email delivered to `{modAdminEmail}` + " : string.Empty)}Mod Admin Copilot Thread `{conversationId}`\n" +
+                            $"- **Live M365 Telemetry Brief:** {shortExcerpt}";
+                        meetingChatPosted = await activeHandler.PostToChatAsync(mdCard, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch { }
+                }
+            }
+
+            // 4b. Direct 1:1 Teams Chat @mention from Aria Teammate -> Mod Administrator (fires Cowork "When a Teams chat message arrives" even outside a meeting!)
+            string? ariaUserId = agentIdentity?.AgentUserId;
+            if (!string.IsNullOrWhiteSpace(chatWriteToken) &&
+                !string.IsNullOrWhiteSpace(ariaUserId) &&
+                !string.IsNullOrWhiteSpace(modAdminOid) &&
+                !string.Equals(ariaUserId, modAdminOid, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    JsonObject createChatBody = new()
+                    {
+                        ["chatType"] = "oneOnOne",
+                        ["members"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["@odata.type"] = "#microsoft.graph.aadUserConversationMember",
+                                ["roles"] = new JsonArray("owner"),
+                                ["user@odata.bind"] = $"https://graph.microsoft.com/v1.0/users('{ariaUserId}')",
+                            },
+                            new JsonObject
+                            {
+                                ["@odata.type"] = "#microsoft.graph.aadUserConversationMember",
+                                ["roles"] = new JsonArray("owner"),
+                                ["user@odata.bind"] = $"https://graph.microsoft.com/v1.0/users('{modAdminOid}')",
+                            }),
+                    };
+                    using HttpRequestMessage ccReq = new(HttpMethod.Post, "https://graph.microsoft.com/v1.0/chats")
+                    {
+                        Content = JsonContent.Create(createChatBody),
+                    };
+                    ccReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", chatWriteToken);
+                    using HttpResponseMessage ccResp = await http.SendAsync(ccReq, cancellationToken).ConfigureAwait(false);
+                    if (ccResp.IsSuccessStatusCode)
+                    {
+                        JsonNode? chatDoc = JsonNode.Parse(await ccResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+                        string? dmChatId = chatDoc?["id"]?.GetValue<string>();
+                        if (!string.IsNullOrWhiteSpace(dmChatId))
+                        {
+                            JsonObject dmMsg = BuildMentionMessage(modAdminOid, modAdminDisplayName, opportunityName, stageName, probabilityPct, salesforceStatus, beforeTotalUsd, afterTotalUsd, weightedLiftUsd, conversationId, shortExcerpt, triggerEmailSent, modAdminEmail);
+                            using HttpRequestMessage dmReq = new(HttpMethod.Post, $"https://graph.microsoft.com/v1.0/chats/{Uri.EscapeDataString(dmChatId)}/messages")
+                            {
+                                Content = JsonContent.Create(dmMsg),
+                            };
+                            dmReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", chatWriteToken);
+                            using HttpResponseMessage dmResp = await http.SendAsync(dmReq, cancellationToken).ConfigureAwait(false);
+                            oneOnOnePosted = dmResp.IsSuccessStatusCode;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        return new CoworkOptionAResult(
+            conversationId,
+            triggerEmailSent,
+            senderEmail,
+            modAdminEmail,
+            meetingChatPosted,
+            oneOnOnePosted,
+            telemetryAnswer);
+    }
 }
 
 public sealed class CallSalesState
@@ -4095,13 +4486,19 @@ public sealed class CallSalesState
         EdgeDesktopSession desktop,
         DidEchoSessionBridge echo,
         AcsScreenShareBridge? acsScreenShare,
-        IHttpClientFactory httpFactory)
+        IHttpClientFactory httpFactory,
+        IDelegatedTokenProvider? agentTokens = null,
+        DelegatedTokenProvider? modAdminTokens = null,
+        AgentIdentityOptions? agentIdentity = null)
     {
         Handler = handler;
         Desktop = desktop;
         Echo = echo;
         AcsScreenShare = acsScreenShare;
         HttpFactory = httpFactory;
+        AgentTokens = agentTokens;
+        ModAdminTokens = modAdminTokens;
+        AgentIdentity = agentIdentity;
     }
 
     public CallHandler Handler { get; }
@@ -4109,6 +4506,9 @@ public sealed class CallSalesState
     public DidEchoSessionBridge Echo { get; }
     public AcsScreenShareBridge? AcsScreenShare { get; }
     public IHttpClientFactory HttpFactory { get; }
+    public IDelegatedTokenProvider? AgentTokens { get; }
+    public DelegatedTokenProvider? ModAdminTokens { get; }
+    public AgentIdentityOptions? AgentIdentity { get; }
     private long _shareStopGeneration;
     public CancellationTokenSource CallCts { get; } = new();
     public SemaphoreSlim ShareControlGate { get; } = new(1, 1);

@@ -184,7 +184,7 @@ details > .stack, details > form, details > pre { margin-top: 16px; }
 .companion-shell .brand strong { color: #f8fafc; }
 .companion-shell .brand small { color: #94a3b8; }
 .neural-shell { display: flex; flex-direction: column; overflow: hidden; background: radial-gradient(circle at 38% 32%, #0c1631 0%, #050814 56%, #03050c 100%); border: 1px solid #1e293b; border-radius: 16px; color: #f1f5f9; box-shadow: 0 24px 64px rgba(2, 6, 23, .45); }
-.neural-fullscreen { position: fixed; inset: 16px; z-index: 35; }
+.neural-fullscreen { position: fixed; inset: 0; z-index: 60; border-radius: 0; border: 0; }
 .companion-shell .neural-shell { flex: 1; position: static; min-height: calc(100vh - 104px); }
 .neural-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; background: rgba(7, 12, 26, .84); border-bottom: 1px solid #1e293b; }
 .neural-brand-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(99, 102, 241, .18); border: 1px solid rgba(129, 140, 248, .48); color: #e0e7ff; font-size: 12px; letter-spacing: .08em; }

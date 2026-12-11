@@ -34,7 +34,7 @@ Builds upon [Aria Realtime Teams Facilitator](https://github.com/ITSpecialist111
 | Operator & Audience Quantum-Dot Studio (with D-ID Presence) | 3D Spatial Neural Mind Starfield & OpenTelemetry Connectome |
 | :---: | :---: |
 | ![Aria Quantum-Dot Studio](./docs/screenshots/07-aria-quantum-dot-studio.png) | ![Aria 3D Neural Mind Starfield](./docs/screenshots/08-aria-neural-mind-starfield.png) |
-| **Quantum-Dot Studio (`src/Avatar.tsx` + `src/App.tsx`)** with live D-ID presence, 6-minute run-of-show bar, and MEDDICC `SKILL.md` lenses. | **8-Lobe WebGL `Three.js` Connectome** (`105` neurons, `120` synapses) tracing live thoughts, IQ memories, and Guest DLP boundaries. |
+| **Quantum-Dot Studio (`src/Avatar.tsx` + `src/App.tsx`)** with live D-ID presence, 6-minute run-of-show bar, and MEDDICC `SKILL.md` lenses. | **8-Lobe WebGL `Three.js` Connectome** (`76+` active neurons, `91+` synapses) tracing live thoughts, IQ memories, and Guest DLP boundaries. |
 
 ### Dynamic Copilotforce Big-Screen Executive Sales Reports (`1280×720` SLDS 2 Cosmos SVG)
 
